@@ -15,9 +15,14 @@
 
     <!-- 頂部 HUD -->
     <header class="pointer-events-none absolute left-0 right-0 top-0 z-20 flex items-start justify-between gap-2 p-3">
-      <div class="rounded-2xl bg-white/85 px-3 py-2 shadow-lg backdrop-blur">
-        <h1 class="text-lg font-black leading-none text-[#5b4632]">悠閒人生</h1>
-        <p class="mt-0.5 text-[11px] font-medium text-[#8a7a5a]">Cozy Papercraft Life</p>
+      <div class="flex flex-col items-start gap-1.5">
+        <div class="rounded-2xl bg-white/85 px-3 py-2 shadow-lg backdrop-blur">
+          <h1 class="text-lg font-black leading-none text-[#5b4632]">悠閒人生</h1>
+          <p class="mt-0.5 text-[11px] font-medium text-[#8a7a5a]">Cozy Papercraft Life</p>
+        </div>
+        <button id="quest-chip" class="pointer-events-auto max-w-[52vw] truncate rounded-full bg-[#e8703a]/90 px-3 py-1.5 text-left text-xs font-bold text-white shadow backdrop-blur active:scale-95">
+          <span id="quest-chip-text">📋 載入緊任務…</span>
+        </button>
       </div>
       <div class="flex flex-col items-end gap-1.5">
         <div class="flex items-center gap-1.5">
@@ -28,6 +33,9 @@
           <span id="hud-time" class="rounded-full bg-white/85 px-3 py-1 text-xs font-bold text-[#5b4632] shadow backdrop-blur">☀️ 08:00</span>
           <span id="hud-weather" class="rounded-full bg-white/85 px-3 py-1 text-xs font-bold text-[#5b4632] shadow backdrop-blur">🌤️ 晴</span>
           <span id="hud-season" class="rounded-full bg-white/85 px-3 py-1 text-xs font-bold text-[#5b4632] shadow backdrop-blur">🌸 春櫻</span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <span id="hud-rank" class="rounded-full bg-white/85 px-3 py-1 text-xs font-bold text-[#5b4632] shadow backdrop-blur">🎖️ 見習島民</span>
         </div>
         <div class="pointer-events-auto flex items-center gap-1.5">
           <button id="btn-sleep" class="rounded-full bg-[#5b4632]/90 px-3 py-1.5 text-xs font-bold text-white shadow" title="瞓覺去聽日">😴 瞓覺</button>
@@ -62,6 +70,7 @@
     <!-- 底部工具欄 -->
     <nav class="absolute bottom-0 left-0 right-0 z-20 flex gap-1.5 overflow-x-auto bg-white/80 px-2 pb-[max(0.6rem,env(safe-area-inset-bottom))] pt-2 shadow-[0_-2px_16px_rgba(91,70,50,0.12)] backdrop-blur">
       <button data-panel="backpack" class="tool-btn">🎒<span>背包</span></button>
+      <button data-panel="quests" class="tool-btn">📋<span>任務</span></button>
       <button data-panel="shop" class="tool-btn">🛒<span>商店</span></button>
       <button data-panel="cook" class="tool-btn">🍳<span>廚房</span></button>
       <button data-panel="ship" class="tool-btn">📦<span>出貨</span></button>
