@@ -1,0 +1,28 @@
+name: CI — Build Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Check API functions syntax
+        run: node --check api/weather.js && node --check api/bottles.js
+      - name: Build
+        run: npm run build
+
+# Vercel Preview 部署：喺 Vercel Dashboard 連結呢個 GitHub repo 之後，
+# 每個 Pull Request 會自動產生一個 Preview 部署連結，唔需要額外設定。
