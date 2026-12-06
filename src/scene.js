@@ -773,7 +773,7 @@ export class World {
     this.camera.getWorldDirection(camDir);
     camDir.y = 0;
     camDir.normalize();
-    const camRight = new THREE.Vector3().crossVectors(camDir, new THREE.Vector3(0, 1, 0)).negate();
+    const camRight = new THREE.Vector3().crossVectors(camDir, new THREE.Vector3(0, 1, 0));
     const move = new THREE.Vector3()
       .addScaledVector(camDir, input.y)
       .addScaledVector(camRight, input.x);
