@@ -1,4 +1,4 @@
-import { CROPS, FISH, ANIMALS, RECIPES, UPGRADES, SEASONS, BOTTLE_QUEUE_KEY, BOTTLE_SEED_MESSAGES, DAY_LENGTH_SEC, seasonForMonth } from './constants.js';
+import { CROPS, FISH, ANIMALS, RECIPES, UPGRADES, SEASONS, BOTTLE_QUEUE_KEY, BOTTLE_SEED_MESSAGES, DAY_LENGTH_SEC, seasonForMonth, DAILY_TASKS, QUESTS, ACHIEVEMENTS, NPCS, rankForXp } from './constants.js';
 import { gameState } from './state.js';
 import { bus } from './eventbus.js';
 
@@ -30,6 +30,191 @@ export class Game {
     this._applyWeatherToWorld();
     this._checkDailyBottle();
     this._flushBottleQueue();
+    this._ensureDailyTasks();
+    this._noteSeasonSeen();
+  }
+
+  // ---------- 每日任務 / 主線 / 成就 / 經驗 ----------
+  _todayStr() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  _ensureDailyTasks() {
+    const s = this.state;
+    const today = this._todayStr();
+    if (s.dailyTasks.date === today && s.dailyTasks.items.length === 3) return;
+    // 按日期做種子，每日固定抽 3 個唔同任務
+    const seedNum = Number(today.replace(/-/g, ''));
+    let seed = seedNum;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    const pool = [...DAILY_TASKS];
+    const items = [];
+    for (let i = 0; i < 3 && pool.length; i++) {
+      const pick = pool.splice(Math.floor(rand() * pool.length), 1)[0];
+      items.push({ id: pick.id, progress: 0, done: false, claimed: false });
+    }
+    s.dailyTasks = { date: today, items };
+    gameState.touch();
+  }
+
+  _progressTask(kind, n = 1) {
+    const s = this.state;
+    let changed = false;
+    for (const item of s.dailyTasks.items) {
+      const def = DAILY_TASKS.find((t) => t.id === item.id);
+      if (!def || def.kind !== kind || item.done) continue;
+      item.progress = Math.min(def.target, item.progress + n);
+      changed = true;
+      if (item.progress >= def.target) {
+        item.done = true;
+        bus.emit('ui:toast', `每日任務完成：${def.name}！去任務版領獎 🎁`);
+        bus.emit('game:sound', 'quest');
+      }
+    }
+    if (changed) gameState.touch();
+    this._progressQuest(kind, n);
+  }
+
+  _progressQuest(kind, n = 0) {
+    const s = this.state;
+    const q = QUESTS[s.questIdx];
+    if (!q || q.kind !== kind) return;
+    // 絕對值類：用現有數值做進度；其他類：累加
+    if (kind === 'earn') s.questProgress = s.totalEarned;
+    else if (kind === 'house') s.questProgress = s.upgrades.house;
+    else if (kind === 'fishKinds') s.questProgress = Object.keys(s.fishBook).length;
+    else s.questProgress += n;
+    if (s.questProgress >= q.target) {
+      s.questIdx += 1;
+      s.questProgress = 0;
+      gameState.addCoins(q.reward);
+      if (q.rewardSeeds) for (const [seed, count] of Object.entries(q.rewardSeeds)) gameState.addSeeds(seed, count);
+      this.addXp(50);
+      bus.emit('game:questDone', q);
+      bus.emit('game:sound', 'quest');
+      this.checkAchievements();
+      gameState.touch();
+    } else {
+      gameState.touch();
+    }
+  }
+
+  claimDailyTask(id) {
+    const s = this.state;
+    const item = s.dailyTasks.items.find((t) => t.id === id);
+    const def = DAILY_TASKS.find((t) => t.id === id);
+    if (!item || !def || !item.done || item.claimed) return false;
+    item.claimed = true;
+    gameState.addCoins(def.reward);
+    this.addXp(20);
+    gameState.touch();
+    bus.emit('ui:toast', `領取咗 ${def.reward} 金幣獎勵 🪙`);
+    bus.emit('game:sound', 'coin');
+    return true;
+  }
+
+  addXp(n) {
+    const s = this.state;
+    const before = rankForXp(s.xp).rank.name;
+    s.xp += n;
+    const after = rankForXp(s.xp).rank.name;
+    gameState.touch();
+    bus.emit('game:xp', s.xp);
+    if (after !== before) {
+      bus.emit('game:levelup', { rank: after, xp: s.xp });
+      bus.emit('game:sound', 'levelup');
+    }
+  }
+
+  checkAchievements() {
+    const s = this.state;
+    const has = (id) => !!s.achievements[id];
+    const conds = {
+      'first-harvest': s.stats.harvests >= 1,
+      'harvest-10': s.stats.harvests >= 10,
+      'fish-1': s.stats.fishCaught >= 1,
+      'fish-10': s.stats.fishCaught >= 10,
+      'fish-all': Object.keys(s.fishBook).length >= 6,
+      'cook-1': s.stats.dishesCooked >= 1,
+      'cook-all': Object.keys(s.dishes).length >= 4,
+      'earn-500': s.totalEarned >= 500,
+      'earn-2000': s.totalEarned >= 2000,
+      'bottle-1': s.bottlesOpened >= 1,
+      'friend-1': Object.values(s.npcAffinity).some((v) => v >= 60),
+      'seasons-4': s.seasonsSeen.length >= 4,
+      'day-7': s.day >= 7,
+      'quest-all': s.questIdx >= QUESTS.length,
+    };
+    for (const a of ACHIEVEMENTS) {
+      if (!has(a.id) && conds[a.id]) {
+        s.achievements[a.id] = true;
+        this.addXp(30);
+        bus.emit('game:achievement', a);
+        bus.emit('game:sound', 'achievement');
+      }
+    }
+    gameState.touch();
+  }
+
+  _noteSeasonSeen() {
+    const s = this.state;
+    if (!s.seasonsSeen.includes(s.season)) {
+      s.seasonsSeen.push(s.season);
+      gameState.touch();
+      this.checkAchievements();
+    }
+  }
+
+  // ---------- 村民 NPC ----------
+  giftNpc(npcId, itemId) {
+    const s = this.state;
+    const npc = NPCS[npcId];
+    if (!npc || (s.inventory[itemId] || 0) <= 0) return false;
+    gameState.addItem(itemId, -1);
+    const before = s.npcAffinity[npcId] || 0;
+    const after = Math.min(100, before + 10);
+    s.npcAffinity[npcId] = after;
+    s.stats.giftsGiven += 1;
+    this.addXp(10);
+    this._progressTask('gift');
+    // 親密度里程碑：第一次到 30 / 60 / 100 有回禮
+    let bonus = null;
+    if (before < 30 && after >= 30) { gameState.addSeeds('sunflower', 2); bonus = '向日葵種子 ×2'; }
+    else if (before < 60 && after >= 60) { gameState.addCoins(80); bonus = '80 金幣'; }
+    else if (before < 100 && after >= 100) { gameState.addCoins(200); bonus = '200 金幣'; }
+    gameState.touch();
+    this.checkAchievements();
+    bus.emit('game:sound', 'gift');
+    bus.emit('ui:toast', bonus ? `${npc.name}好開心！回禮：${bonus} 💛` : `${npc.name}好鍾意你送嘅禮物！親密度 +10 💛`);
+    return true;
+  }
+
+  npcQuestAvailable(npcId) {
+    return this.state.npcQuestDay[npcId] !== this._todayStr();
+  }
+
+  doNpcQuest(npcId) {
+    const s = this.state;
+    const npc = NPCS[npcId];
+    if (!npc || !this.npcQuestAvailable(npcId)) return false;
+    const q = npc.quest;
+    if ((s.inventory[q.need] || 0) < q.count) {
+      bus.emit('ui:toast', `仲差 ${q.count - (s.inventory[q.need] || 0)} 個，搵齊再嚟啦`);
+      return false;
+    }
+    gameState.addItem(q.need, -q.count);
+    gameState.addCoins(q.rewardCoins);
+    if (q.rewardSeeds) for (const [seed, count] of Object.entries(q.rewardSeeds)) gameState.addSeeds(seed, count);
+    s.npcQuestDay[npcId] = this._todayStr();
+    this.addXp(25);
+    gameState.touch();
+    bus.emit('game:sound', 'quest');
+    bus.emit('ui:toast', `${npc.name}：多謝你！賺咗 ${q.rewardCoins} 金幣 💛`);
+    return true;
   }
 
   // ---------- 時間 / 日夜 ----------
@@ -70,6 +255,8 @@ export class Game {
     if (s.weatherSync && s.weather.condition === 'rain') this.waterAll(true);
     gameState.touch();
     this._checkDailyBottle();
+    this._ensureDailyTasks();
+    this.checkAchievements();
     bus.emit('game:newday', s.day);
     bus.emit('ui:toast', `第 ${s.day} 天開始喇 ☀️`);
   }
@@ -95,6 +282,8 @@ export class Game {
     p.watered = false;
     this.world.setCropVisual(plotIdx, cropId, 0);
     gameState.touch();
+    this._progressTask('plant');
+    this.addXp(5);
     bus.emit('game:plots', s.plots);
     bus.emit('game:sound', 'plant');
     return true;
@@ -107,6 +296,7 @@ export class Game {
     p.watered = true;
     this.world.setWetVisual(plotIdx, true);
     gameState.touch();
+    this._progressTask('water');
     bus.emit('game:sound', 'water');
     return true;
   }
@@ -123,6 +313,7 @@ export class Game {
     });
     if (n > 0) {
       gameState.touch();
+      this._progressTask('water', n);
       if (!silent) bus.emit('ui:toast', `淋咗 ${n} 格田 💧`);
     }
     return n;
@@ -143,6 +334,10 @@ export class Game {
     p.watered = false;
     this.world.setCropVisual(plotIdx, null, 0);
     this.world.setWetVisual(plotIdx, false);
+    s.stats.harvests += 1;
+    this._progressTask('harvest');
+    this.addXp(10);
+    this.checkAchievements();
     bus.emit('game:harvest', { crop: cropId });
     bus.emit('game:sound', 'harvest');
     return true;
@@ -171,6 +366,11 @@ export class Game {
       const s = this.state;
       s.fishBook[fish.id] = (s.fishBook[fish.id] || 0) + 1;
       gameState.addItem(fish.id, 1);
+      s.stats.fishCaught += 1;
+      this._progressTask('fish');
+      this._progressQuest('fishKinds');
+      this.addXp(20);
+      this.checkAchievements();
       f.phase = 'idle';
       bus.emit('game:fishing', { phase: 'caught', fish });
       bus.emit('game:caught', fish);
@@ -220,6 +420,8 @@ export class Game {
       t.hits = 0;
       t.regrowDays = 2;
       gameState.addItem('wood', 3);
+      s.stats.treesChopped += 1;
+      this._progressTask('chop');
       this.world.setTreeGone(i, true);
       bus.emit('ui:toast', '斬到 3 份木材 🪵');
     }
@@ -245,6 +447,7 @@ export class Game {
     a.productAt = Date.now() + ANIMALS[type].cooldownSec * 1000;
     this.world.hopAnimal(type);
     gameState.touch();
+    this._progressTask('feed');
     bus.emit('game:sound', 'feed');
     return true;
   }
@@ -299,6 +502,11 @@ export class Game {
     }
     for (const [item, n] of Object.entries(r.needs)) gameState.addItem(item, -n);
     gameState.addItem(recipeId, 1);
+    s.dishes[recipeId] = (s.dishes[recipeId] || 0) + 1;
+    s.stats.dishesCooked += 1;
+    this._progressTask('cook');
+    this.addXp(15);
+    this.checkAchievements();
     bus.emit('ui:toast', `煮好喇：${r.name} ${r.emoji}`);
     bus.emit('game:sound', 'cook');
     return true;
@@ -325,6 +533,9 @@ export class Game {
     const total = this.priceOf(id) * count;
     gameState.addItem(id, -count);
     gameState.addCoins(total);
+    this._progressTask('earn', total);
+    this._progressQuest('earn');
+    this.checkAchievements();
     bus.emit('ui:toast', `賣咗 ${count} 個，賺咗 ${total} 金幣 🪙`);
     bus.emit('game:sound', 'coin');
     return true;
@@ -364,6 +575,7 @@ export class Game {
     if (id === 'axe2') s.upgrades.axe = 2;
     if (id === 'ranch2') s.upgrades.ranch = 2;
     gameState.touch();
+    this._progressQuest('house');
     bus.emit('ui:toast', `升級成功：${u.name} ✨`);
     bus.emit('game:sound', 'upgrade');
     return true;
@@ -447,6 +659,8 @@ export class Game {
       bus.emit('ui:toast', `漂流瓶入面有禮物：${msg.gift} 🎁`);
     }
     gameState.touch();
+    this._progressTask('bottle');
+    this.checkAchievements();
     this.world.setBottleVisible(false);
     bus.emit('game:sound', 'bottle');
     return msg;
@@ -583,6 +797,7 @@ export class Game {
     if (manual) s.seasonOverride = key;
     gameState.touch();
     this.world.applySeason(key);
+    this._noteSeasonSeen();
     bus.emit('game:season', key);
   }
 

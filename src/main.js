@@ -5,7 +5,7 @@ import { World } from './scene.js';
 import { Game } from './game.js';
 import { gameState } from './state.js';
 import { bus } from './eventbus.js';
-import { CROPS, FISH, ANIMALS, RECIPES, UPGRADES, SEASONS, ITEM_NAMES, ITEM_EMOJI } from './constants.js';
+import { CROPS, FISH, ANIMALS, RECIPES, UPGRADES, SEASONS, ITEM_NAMES, ITEM_EMOJI, NPCS, DAILY_TASKS, QUESTS, ACHIEVEMENTS, rankForXp } from './constants.js';
 
 // ---------- 小音效（WebAudio 程序化，唔使音檔）----------
 let audioCtx = null;
@@ -29,6 +29,21 @@ function tone(freq, dur = 0.12, type = 'sine', vol = 0.12, delay = 0) {
   osc.start(t0);
   osc.stop(t0 + dur + 0.02);
 }
+function sweep(f1, f2, dur = 0.25, type = 'sine', vol = 0.1) {
+  if (!audioCtx || gameState.get().muted) return;
+  const t0 = audioCtx.currentTime;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(f1, t0);
+  osc.frequency.exponentialRampToValueAtTime(f2, t0 + dur);
+  gain.gain.setValueAtTime(vol, t0);
+  gain.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start(t0);
+  osc.stop(t0 + dur + 0.02);
+}
 const SOUNDS = {
   plant: () => tone(420, 0.1, 'triangle'),
   water: () => { tone(600, 0.08, 'sine', 0.08); tone(800, 0.1, 'sine', 0.07, 0.07); },
@@ -44,8 +59,59 @@ const SOUNDS = {
   cast: () => tone(300, 0.15, 'sine', 0.08),
   bite: () => { tone(880, 0.08, 'square', 0.08); tone(880, 0.08, 'square', 0.08, 0.12); },
   bottle: () => { tone(660, 0.12, 'sine'); tone(880, 0.16, 'sine', 0.1, 0.1); },
+  quest: () => { [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.14, 'triangle', 0.12, i * 0.09)); },
+  levelup: () => { [392, 523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, 0.16, 'triangle', 0.12, i * 0.1)); },
+  achievement: () => { tone(880, 0.15, 'sine', 0.1); tone(1175, 0.25, 'sine', 0.1, 0.12); },
+  gift: () => { tone(660, 0.12, 'sine', 0.1); tone(880, 0.16, 'sine', 0.1, 0.09); },
+  splash: () => sweep(900, 200, 0.3, 'sine', 0.08),
 };
 bus.on('game:sound', (name) => { if (SOUNDS[name]) SOUNDS[name](); });
+
+// ---------- 背景音樂（Web Audio 程序化五聲音階旋律，唔使音檔）----------
+const MELODY = [
+  [523, 1], [587, 1], [659, 1], [784, 1], [880, 2], [784, 1], [659, 1], [587, 1],
+  [523, 2], [659, 1], [784, 1], [880, 1], [1047, 2], [880, 1], [784, 1], [659, 1],
+  [587, 2], [659, 1], [587, 1], [523, 2], [0, 1], [523, 1], [587, 1], [659, 2],
+];
+const BEAT = 0.42;
+let musicTimer = null;
+let musicIdx = 0;
+let musicNextTime = 0;
+function musicNote(freq, time, dur) {
+  if (!audioCtx) return;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = 'triangle';
+  osc.frequency.value = freq;
+  gain.gain.setValueAtTime(0.0001, time);
+  gain.gain.linearRampToValueAtTime(0.045, time + 0.05);
+  gain.gain.exponentialRampToValueAtTime(0.001, time + dur);
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start(time);
+  osc.stop(time + dur + 0.05);
+}
+function startMusic() {
+  if (musicTimer || !audioCtx) return;
+  musicIdx = 0;
+  musicNextTime = audioCtx.currentTime + 0.1;
+  musicTimer = setInterval(() => {
+    if (gameState.get().muted || !gameState.get().musicOn) return;
+    while (musicNextTime < audioCtx.currentTime + 0.7) {
+      const [freq, beats] = MELODY[musicIdx % MELODY.length];
+      const dur = beats * BEAT;
+      if (freq > 0) {
+        musicNote(freq, musicNextTime, dur * 1.1);
+        if (musicIdx % 4 === 0) musicNote(freq * 1.5, musicNextTime, dur * 1.1); // 輕輕嘅五度和音
+      }
+      musicNextTime += dur;
+      musicIdx += 1;
+    }
+  }, 200);
+}
+function stopMusic() {
+  if (musicTimer) { clearInterval(musicTimer); musicTimer = null; }
+}
 
 // ---------- DOM ----------
 const $ = (id) => document.getElementById(id);
@@ -132,6 +198,7 @@ function interact() {
   if (t.type === 'plot') openPanel('farm', { plot: t.id });
   else if (t.type === 'tree') { game.chopTree(t.id); refreshPrompt(); }
   else if (t.type === 'animal') openPanel('animal', { type: t.id });
+  else if (t.type === 'npc') openPanel('npc', { npc: t.id });
   else if (t.type === 'house') openPanel('house');
   else if (t.type === 'ship') openPanel('ship');
   else if (t.type === 'fish') startFishingUI();
@@ -140,6 +207,7 @@ function interact() {
 
 // ---------- HUD ----------
 let lastClock = '';
+let lastQuestChip = '';
 function fmtTime(h) {
   const hh = Math.floor(h) % 24;
   const mm = Math.floor((h % 1) * 60);
@@ -149,6 +217,14 @@ function updateHUD() {
   const s = gameState.get();
   $('hud-coins').textContent = `🪙 ${s.coins}`;
   $('hud-day').textContent = `第 ${s.day} 天`;
+  $('hud-rank').textContent = `🎖️ ${rankForXp(s.xp).rank.name}`;
+  // 任務追蹤條：而家嘅主線任務 + 進度
+  const q = QUESTS[s.questIdx];
+  const chipText = q ? `📋 ${q.name}（${Math.min(s.questProgress, q.target)} / ${q.target}）` : '🏆 主線任務全部完成！';
+  if (chipText !== lastQuestChip) {
+    lastQuestChip = chipText;
+    $('quest-chip-text').textContent = chipText;
+  }
   const clockStr = `${s.day}|${fmtTime(s.timeOfDay)}`;
   if (clockStr !== lastClock) {
     lastClock = clockStr;
@@ -184,14 +260,35 @@ function toast(msg) {
 }
 bus.on('ui:toast', toast);
 
-// ---------- 彩紙 ----------
+// ---------- 彩紙 + three.quarks 粒子爆發 ----------
+function burstAt(kind) {
+  const p = world.player.position;
+  if (world.effects) world.effects.burst(kind, p.x, 1, p.z);
+}
 bus.on('game:harvest', () => {
+  burstAt('harvest');
   confetti({ particleCount: 40, spread: 60, origin: { y: 0.4 }, colors: ['#f2c230', '#7fb069', '#f4a7b9', '#e8703a'] });
 });
 bus.on('game:caught', (fish) => {
+  burstAt('catch');
+  SOUNDS.splash();
   const big = fish.price >= 90;
   confetti({ particleCount: big ? 120 : 60, spread: 80, origin: { y: 0.5 }, colors: ['#f2c230', '#a8d8e8', '#f4a7b9', '#ffffff'] });
   toast(`釣到${fish.name} ${fish.emoji}！值 ${fish.price} 金幣`);
+});
+bus.on('game:questDone', (q) => {
+  burstAt('quest');
+  confetti({ particleCount: 90, spread: 90, origin: { y: 0.5 }, colors: ['#f2c230', '#f4a7b9', '#7fb069', '#5a8fc9'] });
+  toast(`主線完成：${q.name}！獎勵 ${q.reward} 金幣 🎉`);
+});
+bus.on('game:levelup', ({ rank }) => {
+  burstAt('quest');
+  confetti({ particleCount: 110, spread: 100, origin: { y: 0.5 }, colors: ['#f2c230', '#e84a6f', '#7fb069', '#ffffff'] });
+  toast(`升級喇！你而家係「${rank}」🎖️`);
+});
+bus.on('game:achievement', (a) => {
+  burstAt('quest');
+  toast(`成就解鎖：${a.icon} ${a.name} 🏅`);
 });
 
 // ---------- 彈窗 ----------
@@ -202,6 +299,7 @@ function openPanel(name, ctx = {}) {
     farm: '🌱 農田', backpack: '🎒 背包', shop: '🛒 商店', cook: '🍳 廚房',
     ship: '📦 出貨箱', book: '📖 圖鑑', animal: '🐾 動物', house: '🏠 小屋',
     bottle: '🍾 漂流瓶', postcard: '💌 明信片', settings: '⚙️ 設定',
+    quests: '📋 任務 · 成就', npc: '💬 村民',
   };
   $('panel-title').textContent = titles[name] || '悠閒人生';
   renderPanel();
@@ -297,7 +395,7 @@ function renderPanel() {
     body.innerHTML = html;
     body.querySelectorAll('[data-seed]').forEach((b) => b.addEventListener('click', () => { if (game.buySeed(b.dataset.seed)) renderPanel(); updateHUD(); }));
     body.querySelectorAll('[data-animal]').forEach((b) => b.addEventListener('click', () => { if (game.buyAnimal(b.dataset.animal)) renderPanel(); updateHUD(); }));
-    body.querySelectorAll('[data-upgrade]').forEach((b) => b.addEventListener('click', () => { if (game.buyUpgrade(b.dataset.upgrade)) renderPanel(); updateHUD(); }));
+    body.querySelectorAll('[data-upgrade]').forEach((b) => b.addEventListener('click', () => { if (game.buyUpgrade(b.dataset.upgrade)) { burstAt('upgrade'); renderPanel(); updateHUD(); } }));
   }
 
   if (name === 'cook') {
@@ -309,7 +407,7 @@ function renderPanel() {
     }
     html += '</div>';
     body.innerHTML = html;
-    body.querySelectorAll('[data-cook]').forEach((b) => b.addEventListener('click', () => { if (game.cook(b.dataset.cook)) renderPanel(); }));
+    body.querySelectorAll('[data-cook]').forEach((b) => b.addEventListener('click', () => { if (game.cook(b.dataset.cook)) { burstAt('cook'); renderPanel(); } }));
   }
 
   if (name === 'ship') {
@@ -372,6 +470,92 @@ function renderPanel() {
       <button class="panel-btn mt-2" id="house-cook">🍳 去廚房煮餸</button>`;
     $('house-sleep').addEventListener('click', () => { game.sleep(); closePanel(); updateHUD(); });
     $('house-cook').addEventListener('click', () => openPanel('cook'));
+  }
+
+  if (name === 'quests') {
+    const { rank, next } = rankForXp(s.xp);
+    const xpInto = s.xp - rank.xp;
+    const xpNeed = next ? next.xp - rank.xp : 0;
+    const xpPct = next ? Math.min(100, Math.round((xpInto / xpNeed) * 100)) : 100;
+    let html = `<p class="mb-1 font-bold">🎖️ ${rank.name}（${s.xp} 經驗）</p>
+      <div class="xp-bar"><div class="xp-fill" style="width:${xpPct}%"></div></div>
+      <p class="mb-3 text-xs text-[#8a7a5a]">${next ? `再賺 ${next.xp - s.xp} 經驗升做「${next.name}」` : '已經係最高等級「悠閒大師」👑'}</p>`;
+
+    // 每日任務
+    html += `<p class="mb-2 font-bold">📅 每日任務（每日換一批）</p><div class="flex flex-col gap-2">`;
+    for (const item of s.dailyTasks.items) {
+      const def = DAILY_TASKS.find((t) => t.id === item.id);
+      if (!def) continue;
+      const pct = Math.min(100, Math.round((item.progress / def.target) * 100));
+      html += `<div class="panel-btn" style="cursor:default">${def.name} — ${item.progress} / ${def.target}（獎 ${def.reward} 金幣）
+        <div class="xp-bar mt-2"><div class="xp-fill" style="width:${pct}%"></div></div>
+        ${item.done && !item.claimed ? `<button class="chip mt-2" data-claim="${item.id}">🎁 領取獎勵</button>` : ''}
+        ${item.claimed ? '<span class="text-xs text-[#8a7a5a]">✅ 已領取</span>' : ''}
+      </div>`;
+    }
+    html += '</div>';
+
+    // 主線任務
+    const q = QUESTS[s.questIdx];
+    html += `<p class="mb-2 mt-4 font-bold">🗺️ 主線任務（${Math.min(s.questIdx, QUESTS.length)} / ${QUESTS.length} 完成）</p>`;
+    if (q) {
+      const pct = Math.min(100, Math.round((s.questProgress / q.target) * 100));
+      html += `<div class="panel-btn" style="cursor:default">${q.name} — ${Math.min(s.questProgress, q.target)} / ${q.target}
+        <div class="xp-bar mt-2"><div class="xp-fill" style="width:${pct}%"></div></div>
+        <span class="text-xs text-[#8a7a5a]">獎勵：${q.reward} 金幣${q.rewardSeeds ? ' + ' + Object.entries(q.rewardSeeds).map(([id, n]) => `${CROPS[id].name}種子 ×${n}`).join('、') : ''}</span>
+      </div>`;
+    } else {
+      html += '<p class="font-bold">🏆 主線任務全部完成！你係真正嘅悠閒大師！</p>';
+    }
+
+    // 成就
+    const unlocked = ACHIEVEMENTS.filter((a) => s.achievements[a.id]).length;
+    html += `<p class="mb-2 mt-4 font-bold">🏅 成就（${unlocked} / ${ACHIEVEMENTS.length}）</p><div class="flex flex-wrap gap-1.5">`;
+    for (const a of ACHIEVEMENTS) {
+      const got = !!s.achievements[a.id];
+      html += `<span class="chip" style="${got ? '' : 'opacity:0.45'}">${got ? a.icon : '🔒'} ${a.name}</span>`;
+    }
+    html += '</div>';
+    body.innerHTML = html;
+    body.querySelectorAll('[data-claim]').forEach((b) => b.addEventListener('click', () => { if (game.claimDailyTask(b.dataset.claim)) { renderPanel(); updateHUD(); } }));
+  }
+
+  if (name === 'npc') {
+    const npc = NPCS[panelCtx.npc];
+    if (!npc) { body.innerHTML = '<p>搵唔到呢個村民…</p>'; return; }
+    const aff = s.npcAffinity[panelCtx.npc] || 0;
+    const level = aff >= 100 ? '知己 💖' : aff >= 60 ? '好友 💛' : aff >= 30 ? '相熟 🙂' : '陌生';
+    const hearts = '❤️'.repeat(Math.round(aff / 20)) + '🤍'.repeat(5 - Math.round(aff / 20));
+    const line = npc.dialogues[s.day % npc.dialogues.length];
+    const q = npc.quest;
+    const canQuest = game.npcQuestAvailable(panelCtx.npc);
+    const have = s.inventory[q.need] || 0;
+    let html = `<p class="mb-1 text-lg font-black">${npc.emoji} ${npc.name} · ${npc.title}</p>
+      <p class="mb-2 text-[#8a7a5a]">親密度：${hearts} ${aff}（${level}）</p>
+      <p class="mb-3 rounded-2xl bg-white p-3">「${line}」</p>`;
+    html += `<p class="mb-2 font-bold">🙏 幫手</p>`;
+    if (canQuest) {
+      html += `<div class="panel-btn" style="cursor:default">「${q.text}」
+        <div class="mt-2 text-xs">你有：${ITEM_EMOJI[q.need]} ${ITEM_NAMES[q.need]} × ${have} / ${q.count} · 獎勵 ${q.rewardCoins} 金幣</div>
+        <button class="chip mt-2" id="npc-quest-btn" ${have < q.count ? 'disabled' : ''}>✅ 交貨幫手</button>
+      </div>`;
+    } else {
+      html += '<p class="mb-3 text-[#8a7a5a]">今日已經幫過佢喇，聽日再嚟 👋</p>';
+    }
+    const giftable = Object.entries(s.inventory).filter(([, n]) => n > 0);
+    html += `<p class="mb-2 mt-4 font-bold">🎁 送禮物（親密度 +10）</p>`;
+    if (!giftable.length) html += '<p class="text-[#8a7a5a]">背包冇嘢可以送，去田入面收成先啦</p>';
+    else {
+      html += '<div class="flex flex-wrap gap-1.5">';
+      for (const [id, n] of giftable) {
+        html += `<button class="chip" data-gift="${id}">${ITEM_EMOJI[id] || '📦'} ${ITEM_NAMES[id] || id} × ${n}</button>`;
+      }
+      html += '</div>';
+    }
+    body.innerHTML = html;
+    const qb = $('npc-quest-btn');
+    if (qb) qb.addEventListener('click', () => { if (game.doNpcQuest(panelCtx.npc)) { renderPanel(); updateHUD(); } });
+    body.querySelectorAll('[data-gift]').forEach((b) => b.addEventListener('click', () => { if (game.giftNpc(panelCtx.npc, b.dataset.gift)) { renderPanel(); updateHUD(); } }));
   }
 
   if (name === 'bottle') {
@@ -438,13 +622,16 @@ function renderPanel() {
       <p class="mt-1 text-xs text-[#8a7a5a]">開啟後，現實落雨遊戲都會落雨兼自動淋田；現實夜晚小屋會著燈、有螢火蟲。離線會自動用本地模擬天氣。</p>
       <p class="mb-2 mt-4 font-bold">🔊 音效</p>
       <button class="panel-btn" id="sound-toggle">${s.muted ? '🔇 已靜音' : '🔊 音效開緊'}</button>
+      <p class="mb-2 mt-4 font-bold">🎵 背景音樂</p>
+      <button class="panel-btn" id="music-toggle">${s.musicOn ? '🎵 音樂開緊（輕快五聲音階）' : '🔇 音樂關咗'}</button>
       <p class="mb-2 mt-4 font-bold">🗑️ 存檔</p>
       <button class="panel-btn" id="reset-save" style="color:#c65a4a">重新開始（會清晒所有進度）</button>
-      <p class="mt-4 text-xs leading-relaxed text-[#8a7a5a]">悠閒人生 v1.0 · 免費遊玩 · 進度存喺呢部裝置（localStorage）· 天氣用 Open-Meteo 免費 API，漂流瓶用 Vercel KV（冇設定都會用本地模式，唔會報錯）。</p>`;
+      <p class="mt-4 text-xs leading-relaxed text-[#8a7a5a]">悠閒人生 v1.1 · 免費遊玩 · 進度存喺呢部裝置（localStorage）· 天氣用 Open-Meteo 免費 API，漂流瓶用 Vercel KV（冇設定都會用本地模式，唔會報錯）。</p>`;
     body.querySelectorAll('[data-season]').forEach((b) => b.addEventListener('click', () => { game.setSeason(b.dataset.season); renderPanel(); updateHUD(); }));
     $('season-auto').addEventListener('click', () => { game.autoSeason(); renderPanel(); updateHUD(); toast('已經跟返現實日期換季 🌍'); });
     $('weather-toggle').addEventListener('click', () => { game.setWeatherSync(!s.weatherSync); renderPanel(); updateHUD(); });
-    $('sound-toggle').addEventListener('click', () => { s.muted = !s.muted; gameState.touch(); renderPanel(); updateHUD(); });
+    $('sound-toggle').addEventListener('click', () => { s.muted = !s.muted; gameState.touch(); if (s.muted) stopMusic(); else if (s.musicOn) startMusic(); renderPanel(); updateHUD(); });
+    $('music-toggle').addEventListener('click', () => { s.musicOn = !s.musicOn; gameState.touch(); if (s.musicOn && !s.muted) startMusic(); else stopMusic(); renderPanel(); updateHUD(); });
     let armed = false;
     $('reset-save').addEventListener('click', (e) => {
       if (!armed) { armed = true; e.target.textContent = '再撳一次確認清晒佢'; return; }
@@ -461,8 +648,11 @@ $('btn-sound').addEventListener('click', () => {
   const s = gameState.get();
   s.muted = !s.muted;
   gameState.touch();
+  if (s.muted) stopMusic();
+  else if (s.musicOn) startMusic();
   updateHUD();
 });
+$('quest-chip').addEventListener('click', () => openPanel('quests'));
 
 // ---------- 釣魚 ----------
 function startFishingUI() {
@@ -507,6 +697,7 @@ async function openBottleRead() {
 // ---------- 開場 / 主循環 ----------
 $('btn-start').addEventListener('click', () => {
   ensureAudio();
+  if (gameState.get().musicOn && !gameState.get().muted) startMusic();
   gsap.to('#splash', {
     autoAlpha: 0, duration: 0.5, ease: 'power2.inOut',
     onComplete: () => $('splash').remove(),

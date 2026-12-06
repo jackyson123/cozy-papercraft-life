@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import gsap from 'gsap';
-import { WORLD_SIZE, PLAYER_SPEED, SEASONS, CROPS } from './constants.js';
+import { EffectComposer, RenderPass, EffectPass, BloomEffect, VignetteEffect } from 'postprocessing';
+import { WORLD_SIZE, PLAYER_SPEED, SEASONS, CROPS, NPCS } from './constants.js';
 import { paperMaterial, makeCardboardTexture, makeWaterTexture, edgedBox, paperCylinder, crossCard, makeFaceTexture } from './paper.js';
+import { Effects } from './particles.js';
 
 // 紙藝規格（papercraft skill）：
 // BRIEF  懸浮紙藝小島：暖紙色、泥土剖面、草皮頂、河、屋、農田、牧場
@@ -39,7 +41,29 @@ export class World {
     this.cameraPos = new THREE.Vector3(0, 14, 14);
     this.cameraTarget = new THREE.Vector3(0, 0, 0);
 
+    // 後處理（pmndrs postprocessing 真 EffectComposer）：低強度 Bloom + 柔和暗角，
+    // 等光先會發光，唔會成幅洗白（Jack 之前投訴過反光太光，閾值特登設高）
+    this.composer = null;
+    try {
+      const composer = new EffectComposer(this.renderer);
+      composer.addPass(new RenderPass(this.scene, this.camera));
+      const bloom = new BloomEffect({
+        intensity: 0.35, luminanceThreshold: 0.82, luminanceSmoothing: 0.25,
+        mipmapBlur: true, radius: 0.55,
+      });
+      const vignette = new VignetteEffect({ offset: 0.22, darkness: 0.38 });
+      composer.addPass(new EffectPass(this.camera, bloom, vignette));
+      this.composer = composer;
+    } catch (e) {
+      console.warn('[post] composer unavailable, plain render', e);
+      this.composer = null;
+    }
+
+    // three.quarks 粒子（爆發 + 四季飄落）
+    this.effects = new Effects(this.scene);
+
     this._setupLights();
+    this._buildSky();
     this._buildIsland();
     this._buildHouse();
     this._buildFarm();
@@ -48,6 +72,7 @@ export class World {
     this._buildPen();
     this._buildProps();
     this._buildPlayer();
+    this._buildNPCs();
     this._buildSkyLife();
     this._buildRain();
     this._buildFireflies();
@@ -58,6 +83,91 @@ export class World {
     // 開場：鏡頭由遠掃入（GSAP timeline + power2.inOut）
     const intro = gsap.timeline();
     intro.from(this.cameraPos, { y: 26, duration: 1.6, ease: 'power2.inOut' });
+  }
+
+  _buildSky() {
+    // 漸變天空穹頂（Canvas 漸變貼圖，唔係死色背景）+ 太陽 / 月亮紙碟
+    this.skyDome = new THREE.Mesh(
+      new THREE.SphereGeometry(90, 24, 16),
+      new THREE.MeshBasicMaterial({ side: THREE.BackSide, fog: false, depthWrite: false }),
+    );
+    this.scene.add(this.skyDome);
+    this._skyPhase = '';
+    this._paintSky('day');
+    // 柔和光暈貼圖（太陽 / 月亮共用）
+    const glowCanvas = document.createElement('canvas');
+    glowCanvas.width = glowCanvas.height = 128;
+    const gctx = glowCanvas.getContext('2d');
+    const g = gctx.createRadialGradient(64, 64, 4, 64, 64, 64);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.35, 'rgba(255,255,255,0.85)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    gctx.fillStyle = g;
+    gctx.fillRect(0, 0, 128, 128);
+    const glowTex = new THREE.CanvasTexture(glowCanvas);
+    glowTex.colorSpace = THREE.SRGBColorSpace;
+    // 太陽：西北地平線方向（鏡頭望過去嘅方向先見到）
+    this.sunDisc = new THREE.Mesh(
+      new THREE.CircleGeometry(4.2, 24),
+      new THREE.MeshBasicMaterial({ map: glowTex, color: '#ffd98a', transparent: true, opacity: 0.95, fog: false, depthWrite: false }),
+    );
+    this.sunDisc.position.set(-42, 20, -42);
+    this.sunDisc.lookAt(0, 2, 0);
+    this.scene.add(this.sunDisc);
+    this.sunCore = new THREE.Mesh(
+      new THREE.CircleGeometry(2.1, 24),
+      new THREE.MeshBasicMaterial({ color: '#fff3c8', fog: false, depthWrite: false }),
+    );
+    this.sunCore.position.set(-42, 20, -42);
+    this.sunCore.lookAt(0, 2, 0);
+    this.scene.add(this.sunCore);
+    // 月亮：夜晚先出現
+    this.moonDisc = new THREE.Mesh(
+      new THREE.CircleGeometry(2.4, 24),
+      new THREE.MeshBasicMaterial({ map: glowTex, color: '#dfe9ff', transparent: true, opacity: 0.9, fog: false, depthWrite: false }),
+    );
+    this.moonDisc.position.set(-38, 26, -38);
+    this.moonDisc.lookAt(0, 2, 0);
+    this.moonDisc.visible = false;
+    this.scene.add(this.moonDisc);
+    this.moonCore = new THREE.Mesh(
+      new THREE.CircleGeometry(1.4, 24),
+      new THREE.MeshBasicMaterial({ color: '#f4f6ff', fog: false, depthWrite: false }),
+    );
+    this.moonCore.position.set(-38, 26, -38);
+    this.moonCore.lookAt(0, 2, 0);
+    this.moonCore.visible = false;
+    this.scene.add(this.moonCore);
+  }
+
+  _paintSky(phase) {
+    const key = `${phase}|${this.seasonKey}`;
+    if (key === this._skyPhase) return;
+    this._skyPhase = key;
+    // 漸變：日頭（藍天→季節地平線）、黃昏（紫→橙霞）、夜晚（深藍）
+    const stops = {
+      day: ['#8ec9ee', '#cfe9f7', SEASONS[this.seasonKey].sky],
+      dusk: ['#6a5a9e', '#e88a5a', '#ffd9a0'],
+      night: ['#10152a', '#1d2742', '#2b3245'],
+    }[phase];
+    const canvas = document.createElement('canvas');
+    canvas.width = 4;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    const grad = ctx.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, stops[0]);
+    grad.addColorStop(0.55, stops[1]);
+    grad.addColorStop(1, stops[2]);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 4, 256);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    if (this.skyDome.material.map) this.skyDome.material.map.dispose();
+    this.skyDome.material.map = tex;
+    this.skyDome.material.needsUpdate = true;
+    // 霧色跟地平線
+    this.scene.fog.color.set(stops[2]);
+    this.scene.background.set(stops[2]);
   }
 
   _setupLights() {
@@ -282,6 +392,51 @@ export class World {
       this.scene.add(tree);
       this.trees.push(tree);
     });
+    // 裝飾樹（唔可以斬，純粹等小島密啲）+ 灌木 + 石頭
+    this.decorTrees = [];
+    const decorSpots = [[-12, -6], [-11.5, 9.5], [6.8, -11]];
+    decorSpots.forEach(([x, z], i) => {
+      const tree = new THREE.Group();
+      tree.position.set(x, 0, z);
+      const trunk = paperCylinder(0.2, 0.28, 1.2, '#8a6a44');
+      trunk.position.y = 0.6;
+      tree.add(trunk);
+      const leafMat = paperMaterial(['#7fb069', '#6a994e', '#8ec07a'][i]);
+      this._registerLeafMat(leafMat);
+      const foliage = new THREE.Group();
+      const blob = new THREE.Mesh(new THREE.SphereGeometry(0.95, 10, 8), leafMat);
+      blob.position.y = 1.9;
+      blob.scale.y = 0.85;
+      blob.castShadow = true;
+      foliage.add(blob);
+      tree.add(foliage);
+      tree.userData.foliage = foliage;
+      this.scene.add(tree);
+      this.decorTrees.push(tree);
+    });
+    // 灌木
+    this.bushes = [];
+    const bushSpots = [[-12, 0], [7, -9.5], [-1, -11.5], [-12, -9], [6, 11.5]];
+    bushSpots.forEach(([x, z], i) => {
+      const leafMat = paperMaterial(i % 2 ? '#6a994e' : '#7fb069');
+      this._registerLeafMat(leafMat);
+      const bush = new THREE.Mesh(new THREE.SphereGeometry(0.5 + (i % 3) * 0.12, 10, 8), leafMat);
+      bush.position.set(x, 0.32, z);
+      bush.scale.y = 0.7;
+      bush.castShadow = true;
+      this.scene.add(bush);
+      this.bushes.push(bush);
+    });
+    // 石頭
+    const rockMat = paperMaterial('#c9c2b4');
+    const rockSpots = [[-9, 8], [3, 8.5], [7.5, -2], [-2, -9.5]];
+    rockSpots.forEach(([x, z], i) => {
+      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.35 + (i % 2) * 0.15, 0), rockMat);
+      rock.position.set(x, 0.22, z);
+      rock.rotation.y = i * 1.1;
+      rock.castShadow = true;
+      this.scene.add(rock);
+    });
   }
 
   _registerLeafMat(mat) {
@@ -329,12 +484,29 @@ export class World {
       beak.rotation.x = Math.PI / 2;
       beak.position.set(0, 0.55, 0.42);
       g.add(beak);
+      // 尾羽 + 肉垂
+      const tail = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.35, 6), paperMaterial('#e8b820'));
+      tail.rotation.x = -0.7;
+      tail.position.set(0, 0.62, -0.42);
+      g.add(tail);
+      const wattle = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), paperMaterial('#e84a6f'));
+      wattle.position.set(0, 0.42, 0.4);
+      g.add(wattle);
     } else if (type === 'sheep') {
       const wool = new THREE.Mesh(new THREE.SphereGeometry(0.55, 10, 8), paperMaterial('#f6f1e6'));
       wool.position.y = 0.62;
       wool.scale.y = 0.85;
       wool.castShadow = true;
       g.add(wool);
+      // 多一嚿羊毛 + 耳仔
+      const puff = new THREE.Mesh(new THREE.SphereGeometry(0.3, 8, 6), paperMaterial('#f6f1e6'));
+      puff.position.set(0, 0.95, -0.1);
+      g.add(puff);
+      for (const s of [-1, 1]) {
+        const ear = edgedBox(0.08, 0.16, 0.2, '#5b4632');
+        ear.position.set(s * 0.3, 0.78, 0.55);
+        g.add(ear);
+      }
       const face = edgedBox(0.34, 0.3, 0.3, '#5b4632');
       face.position.set(0, 0.6, 0.55);
       g.add(face);
@@ -362,9 +534,32 @@ export class World {
         const horn = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.22, 6), paperMaterial('#f3e2c2'));
         horn.position.set(0.68, 1.05, s * 0.18);
         g.add(horn);
+        const ear = edgedBox(0.08, 0.14, 0.2, '#f6ead2');
+        ear.position.set(0.68, 0.85, s * 0.3);
+        g.add(ear);
       }
+      // 牛尾（會搖）+ 乳房
+      const tail = new THREE.Group();
+      tail.position.set(-0.58, 0.75, 0);
+      const tailRod = paperCylinder(0.04, 0.04, 0.5, '#fff8e0');
+      tailRod.position.y = -0.2;
+      tail.add(tailRod);
+      const tuft = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), paperMaterial('#3a2e22'));
+      tuft.position.y = -0.48;
+      tail.add(tuft);
+      g.add(tail);
+      g.userData.tail = tail;
+      const udder = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.18, 0.3), paperMaterial('#f4a7b9'));
+      udder.position.set(-0.1, 0.28, 0);
+      g.add(udder);
     }
     g.userData.baseY = 0;
+    // 牧場內慢慢散步：隨機揀附近目標，行過去，停一陣再揀
+    g.userData.home = { x, z };
+    g.userData.tx = x;
+    g.userData.tz = z;
+    g.userData.wait = 1 + Math.random() * 3;
+    g.userData.rot = 0;
     this.scene.add(g);
     this.animals[type] = g;
   }
@@ -436,15 +631,155 @@ export class World {
     wellRoof.castShadow = true;
     well.add(wellRoof);
     this.scene.add(well);
+
+    // 更多花叢（等小島花啲）+ 屋邊花圃
+    const extraFlowerSpots = [[-4, 6.5], [3, -3], [6, 7], [-11, -1], [1, -6.5], [-6, 9.5]];
+    extraFlowerSpots.forEach(([x, z], i) => {
+      const f = new THREE.Group();
+      f.position.set(x, 0, z);
+      for (let k = 0; k < 3; k++) {
+        const stem = paperCylinder(0.03, 0.03, 0.5, '#6a994e');
+        stem.position.set((k - 1) * 0.3, 0.25, (k % 2) * 0.2 - 0.1);
+        f.add(stem);
+        const bloom = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), paperMaterial(flowerColors[(i + k + 2) % flowerColors.length]));
+        bloom.position.set((k - 1) * 0.3, 0.55, (k % 2) * 0.2 - 0.1);
+        bloom.castShadow = true;
+        f.add(bloom);
+      }
+      this.scene.add(f);
+      this.flowers.push(f);
+    });
+    const bed = new THREE.Group();
+    bed.position.set(-5.5, 0, -6.6);
+    const bedSoil = edgedBox(2.6, 0.3, 1.3, '#8a6a44');
+    bedSoil.position.y = 0.15;
+    bed.add(bedSoil);
+    for (let k = 0; k < 6; k++) {
+      const bloom = new THREE.Mesh(new THREE.SphereGeometry(0.17, 8, 6), paperMaterial(flowerColors[k % flowerColors.length]));
+      bloom.position.set(-1 + k * 0.4, 0.5, (k % 2) * 0.3 - 0.15);
+      bloom.castShadow = true;
+      bed.add(bloom);
+      const stem = paperCylinder(0.03, 0.03, 0.35, '#6a994e');
+      stem.position.set(-1 + k * 0.4, 0.3, (k % 2) * 0.3 - 0.15);
+      bed.add(stem);
+    }
+    this.scene.add(bed);
+
+    // 第二條石路：農田去牧場
+    for (let i = 0; i < 4; i++) {
+      const stone = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 0.08, 10), stoneMat);
+      stone.position.set(-4 + i * 1.9, 0.04, 4 + i * 1.5);
+      stone.receiveShadow = true;
+      this.scene.add(stone);
+    }
+
+    // 河邊蘆葦 + 荷葉
+    const reedMat = paperMaterial('#6a994e');
+    const reedSpots = [[8.0, -6], [8.0, -3], [8.0, 3.5], [8.0, 8]];
+    reedSpots.forEach(([x, z]) => {
+      for (let k = 0; k < 3; k++) {
+        const reed = paperCylinder(0.04, 0.05, 1.1, '#6a994e');
+        reed.position.set(x + (k - 1) * 0.25, 0.55, z + (k % 2) * 0.3);
+        this.scene.add(reed);
+        const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.35, 8), paperMaterial('#8a5a3b'));
+        tip.position.set(x + (k - 1) * 0.25, 1.2, z + (k % 2) * 0.3);
+        this.scene.add(tip);
+      }
+    });
+    const lilyMat = paperMaterial('#4e9b47');
+    const lilySpots = [[9.8, -4], [11, 0.5], [10.2, 4.5], [12, -7], [9.5, 8.5]];
+    lilySpots.forEach(([x, z]) => {
+      const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.05, 10), lilyMat);
+      pad.position.set(x, 0.09, z);
+      pad.receiveShadow = true;
+      this.scene.add(pad);
+    });
+
+    // 路燈（夜晚暖黃光）
+    this.lampMats = [];
+    for (const [x, z] of [[-5, -5.2], [5.5, 3]]) {
+      const lamp = new THREE.Group();
+      lamp.position.set(x, 0, z);
+      const pole = paperCylinder(0.06, 0.08, 2.0, '#5b4632');
+      pole.position.y = 1.0;
+      lamp.add(pole);
+      const lampMat = new THREE.MeshStandardMaterial({
+        color: '#ffe9a8', emissive: '#ffca6a', emissiveIntensity: 0, roughness: 0.4, metalness: 0,
+      });
+      const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.42), lampMat);
+      bulb.position.y = 2.15;
+      lamp.add(bulb);
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.4, 0.3, 4), paperMaterial('#3a2e22'));
+      cap.position.y = 2.5;
+      cap.rotation.y = Math.PI / 4;
+      lamp.add(cap);
+      this.scene.add(lamp);
+      this.lampMats.push(lampMat);
+    }
+
+    // 風車（葉片會轉）
+    const mill = new THREE.Group();
+    mill.position.set(2.5, 0, -11);
+    const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 1.1, 3.2, 8), paperMaterial('#f3e2c2'));
+    tower.position.y = 1.6;
+    tower.castShadow = true;
+    mill.add(tower);
+    const millRoof = new THREE.Mesh(new THREE.ConeGeometry(0.9, 0.9, 8), paperMaterial('#d96f5a'));
+    millRoof.position.y = 3.6;
+    millRoof.castShadow = true;
+    mill.add(millRoof);
+    const blades = new THREE.Group();
+    blades.position.set(0, 3.1, 0.85);
+    const bladeMat = paperMaterial('#f6ead2');
+    bladeMat.side = THREE.DoubleSide;
+    for (let i = 0; i < 4; i++) {
+      const blade = new THREE.Mesh(new THREE.PlaneGeometry(0.35, 1.5), bladeMat);
+      const pivot = new THREE.Group();
+      blade.position.y = 0.85;
+      pivot.add(blade);
+      pivot.rotation.z = (i * Math.PI) / 2;
+      blades.add(pivot);
+    }
+    mill.add(blades);
+    this.windmillBlades = blades;
+    this.scene.add(mill);
+    this.windmillPos = { x: 2.5, z: -11 };
+
+    // 稻草人（農田邊）
+    const scare = new THREE.Group();
+    scare.position.set(-8.2, 0, 3.6);
+    const sPole = paperCylinder(0.06, 0.06, 1.6, '#8a6a44');
+    sPole.position.y = 0.8;
+    scare.add(sPole);
+    const sBody = edgedBox(0.9, 0.5, 0.2, '#5a8fc9');
+    sBody.position.y = 1.15;
+    scare.add(sBody);
+    const sHead = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), paperMaterial('#f2c230'));
+    sHead.position.y = 1.6;
+    scare.add(sHead);
+    const sHat = new THREE.Mesh(new THREE.ConeGeometry(0.45, 0.35, 10), paperMaterial('#8a6a44'));
+    sHat.position.y = 1.85;
+    scare.add(sHat);
+    this.scene.add(scare);
+    this.scarecrow = scare;
   }
 
   _buildPlayer() {
     // 主角：立體紙偶（~10 張卡拼成），由邊邊都睇得明
     const p = new THREE.Group();
-    // 身：奶油色紙衣
+    // 身：奶油色紙衣 + 綠圍裙 + 紅頸巾 + 背囊（等主角精緻啲）
     const body = edgedBox(0.62, 0.66, 0.42, '#f3e2c2');
     body.position.y = 0.62;
     p.add(body);
+    const apron = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.06), paperMaterial('#7fb069'));
+    apron.position.set(0, 0.58, 0.23);
+    p.add(apron);
+    const scarf = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.12, 0.46), paperMaterial('#e84a6f'));
+    scarf.position.y = 1.0;
+    p.add(scarf);
+    const pack = edgedBox(0.4, 0.45, 0.18, '#c9a06a');
+    pack.position.set(0, 0.66, -0.28);
+    p.add(pack);
     // 頭：帶笑面貼圖
     const faceTex = makeFaceTexture();
     const headMat = new THREE.MeshStandardMaterial({ map: faceTex, roughness: 0.9, metalness: 0 });
@@ -464,6 +799,7 @@ export class World {
     top.position.y = 1.62;
     hat.add(top);
     p.add(hat);
+    this.hat = hat;
     // 手臂
     this.armL = edgedBox(0.16, 0.5, 0.16, '#ffd9b3');
     this.armL.position.set(-0.42, 0.66, 0);
@@ -485,6 +821,67 @@ export class World {
     this.playerTargetRot = 0;
     this.walkPhase = 0;
     this.moving = false;
+  }
+
+  _buildNPCs() {
+    // 村民：三個唔同樣嘅紙偶，企喺島上面，行近可以傾偈 / 送禮 / 幫手
+    this.npcs = {};
+    for (const [id, def] of Object.entries(NPCS)) {
+      const g = new THREE.Group();
+      const [x, z] = def.spot;
+      g.position.set(x, 0, z);
+      // 身：村民顏色紙衣
+      const body = edgedBox(0.6, 0.7, 0.4, def.color);
+      body.position.y = 0.6;
+      g.add(body);
+      // 頭
+      const faceTex = makeFaceTexture();
+      const headMat = new THREE.MeshStandardMaterial({ map: faceTex, roughness: 0.9, metalness: 0 });
+      const skin = paperMaterial('#ffd9b3');
+      const headMats = [skin, skin, skin, skin, headMat, skin];
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.5, 0.46), headMats);
+      head.position.y = 1.2;
+      head.castShadow = true;
+      g.add(head);
+      if (id === 'mei') {
+        // 阿梅：灰色髮髻
+        const bun = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6), paperMaterial('#d8d2c8'));
+        bun.position.set(0, 1.52, -0.1);
+        g.add(bun);
+        const shawl = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.18, 0.44), paperMaterial('#e8b820'));
+        shawl.position.y = 0.92;
+        g.add(shawl);
+      } else if (id === 'keung') {
+        // 阿強：漁夫帽 + 釣竿
+        const hat = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.42, 0.08, 12), paperMaterial('#5a8fc9'));
+        hat.position.y = 1.5;
+        g.add(hat);
+        const rod = paperCylinder(0.03, 0.03, 1.5, '#8a6a44');
+        rod.position.set(0.4, 0.9, 0.2);
+        rod.rotation.z = -0.35;
+        g.add(rod);
+      } else {
+        // 小花：孖辮
+        for (const s of [-1, 1]) {
+          const braid = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), paperMaterial('#3a2e22'));
+          braid.position.set(s * 0.34, 1.2, 0);
+          g.add(braid);
+        }
+        const bow = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.12, 0.06), paperMaterial('#e84a6f'));
+        bow.position.set(0, 1.52, 0.24);
+        g.add(bow);
+      }
+      // 手臂
+      for (const s of [-1, 1]) {
+        const arm = edgedBox(0.14, 0.45, 0.14, '#ffd9b3');
+        arm.position.set(s * 0.38, 0.62, 0);
+        g.add(arm);
+      }
+      g.userData.baseY = 0;
+      g.userData.seed = Math.random() * 10;
+      this.scene.add(g);
+      this.npcs[id] = g;
+    }
   }
 
   _buildSkyLife() {
@@ -529,12 +926,38 @@ export class World {
       this.scene.add(puff);
       this.smoke.push(puff);
     }
+    // 雀仔：三隻紙雀喺島上面盤旋
+    this.birds = [];
+    for (let i = 0; i < 3; i++) {
+      const b = new THREE.Group();
+      const wingMat = paperMaterial(i === 0 ? '#5b4632' : i === 1 ? '#8a7a5a' : '#3a2e22');
+      wingMat.side = THREE.DoubleSide;
+      const wl = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.22), wingMat);
+      wl.position.x = -0.26;
+      const wr = wl.clone();
+      wr.position.x = 0.26;
+      b.add(wl);
+      b.add(wr);
+      b.userData = { wl, wr, seed: i * 2.4, r: 9 + i * 2.5, h: 8.5 + i * 1.2, speed: 0.22 + i * 0.05 };
+      this.scene.add(b);
+      this.birds.push(b);
+    }
+    // 雲影：雲下面地面一塊淡淡嘅影，等天空同地面有連繫
+    this.cloudShadows = [];
+    const shadowMat = new THREE.MeshBasicMaterial({ color: '#5b4632', transparent: true, opacity: 0.07, depthWrite: false });
+    for (let i = 0; i < 4; i++) {
+      const sh = new THREE.Mesh(new THREE.CircleGeometry(2.6, 20), shadowMat);
+      sh.rotation.x = -Math.PI / 2;
+      sh.position.y = 0.03;
+      this.scene.add(sh);
+      this.cloudShadows.push(sh);
+    }
   }
 
   _buildRain() {
-    // 細線狀紙絲雨：200 條幼線
-    const positions = new Float32Array(200 * 2 * 3);
-    for (let i = 0; i < 200; i++) {
+    // 細線狀紙絲雨：300 條幼線
+    const positions = new Float32Array(300 * 2 * 3);
+    for (let i = 0; i < 300; i++) {
       const x = (Math.random() - 0.5) * 30;
       const y = Math.random() * 14;
       const z = (Math.random() - 0.5) * 30;
@@ -572,6 +995,7 @@ export class World {
     const w = this.container.clientWidth || 1;
     const h = this.container.clientHeight || 1;
     this.renderer.setSize(w, h);
+    if (this.composer) this.composer.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
@@ -592,6 +1016,9 @@ export class World {
     this.trees.forEach((t, i) => cands.push({ type: 'tree', id: i, label: '大樹', x: t.position.x, z: t.position.z }));
     Object.entries(this.animals).forEach(([type, g]) => {
       cands.push({ type: 'animal', id: type, label: type === 'chicken' ? '小雞' : type === 'sheep' ? '綿羊' : '乳牛', x: g.position.x, z: g.position.z });
+    });
+    Object.entries(this.npcs).forEach(([id, g]) => {
+      cands.push({ type: 'npc', id, label: NPCS[id].name, x: g.position.x, z: g.position.z });
     });
     cands.push({ type: 'house', id: 0, label: '小屋', x: this.houseDoor.x, z: this.houseDoor.z });
     cands.push({ type: 'ship', id: 0, label: '出貨箱', x: this.shippingBox.x, z: this.shippingBox.z });
@@ -695,31 +1122,52 @@ export class World {
     this.timeOfDay = hour;
     const night = hour < 6 || hour >= 19;
     const dusk = (hour >= 17 && hour < 19) || (hour >= 5 && hour < 6);
+    const phase = night ? 'night' : dusk ? 'dusk' : 'day';
     this.isNight = night;
+    this._paintSky(phase);
     if (night) {
+      // 夜晚：冷藍月光，窗同路燈暖黃
       this.sun.intensity = 0.35;
       this.sun.color.set('#9fb4dd');
       this.fill.intensity = 0.35;
-      this.scene.background.set('#2b3245');
-      this.scene.fog.color.set('#2b3245');
       this.windowMats.forEach((m) => { m.emissiveIntensity = 1.6; });
+      if (this.lampMats) this.lampMats.forEach((m) => { m.emissiveIntensity = 2.2; });
       this.fireflies.visible = true;
+      this.sunDisc.visible = false;
+      this.sunCore.visible = false;
+      this.moonDisc.visible = true;
+      this.moonCore.visible = true;
     } else if (dusk) {
-      this.sun.intensity = 1.4;
-      this.sun.color.set('#ffb27a');
+      // 黃昏金光：暖橙主光、太陽貼近地平線
+      this.sun.intensity = 1.5;
+      this.sun.color.set('#ff9a5a');
       this.fill.intensity = 0.6;
-      this.scene.background.set('#fbe3c8');
-      this.scene.fog.color.set('#fbe3c8');
       this.windowMats.forEach((m) => { m.emissiveIntensity = 0.7; });
+      if (this.lampMats) this.lampMats.forEach((m) => { m.emissiveIntensity = 1.2; });
       this.fireflies.visible = false;
+      this.sunDisc.visible = true;
+      this.sunCore.visible = true;
+      this.sunDisc.position.set(-48, 7, -48);
+      this.sunCore.position.set(-48, 7, -48);
+      this.sunDisc.lookAt(0, 2, 0);
+      this.sunCore.lookAt(0, 2, 0);
+      this.moonDisc.visible = false;
+      this.moonCore.visible = false;
     } else {
       this.sun.intensity = 2.4;
       this.sun.color.set('#ffe3b3');
       this.fill.intensity = 0.9;
-      this.scene.background.set(SEASONS[this.seasonKey].sky);
-      this.scene.fog.color.set(SEASONS[this.seasonKey].sky);
       this.windowMats.forEach((m) => { m.emissiveIntensity = 0; });
+      if (this.lampMats) this.lampMats.forEach((m) => { m.emissiveIntensity = 0; });
       this.fireflies.visible = false;
+      this.sunDisc.visible = true;
+      this.sunCore.visible = true;
+      this.sunDisc.position.set(-42, 20, -42);
+      this.sunCore.position.set(-42, 20, -42);
+      this.sunDisc.lookAt(0, 2, 0);
+      this.sunCore.lookAt(0, 2, 0);
+      this.moonDisc.visible = false;
+      this.moonCore.visible = false;
     }
   }
 
@@ -736,11 +1184,14 @@ export class World {
   applySeason(key, instant = false) {
     this.seasonKey = key;
     const pal = SEASONS[key];
+    // 四季飄落粒子（three.quarks）：花瓣 / 花粉 / 落葉 / 雪花
+    if (this.effects) this.effects.setAmbient(key);
     if (instant) {
       // 直接換色（載入時用）
       this.grassMat.color.set(pal.grass);
-      this.scene.background.set(pal.sky);
-      this.scene.fog.color.set(pal.sky);
+      this._skyPhase = '';
+      const h = this.timeOfDay ?? 8;
+      this._paintSky(h < 6 || h >= 19 ? 'night' : (h >= 17 && h < 19) || (h >= 5 && h < 6) ? 'dusk' : 'day');
       if (this.leafMats) this.leafMats.forEach((m) => m.color.set(pal.leaf));
     } else {
       // GSAP 顏色漸變（季節切換動畫）
@@ -759,8 +1210,13 @@ export class World {
   }
 
   screenshot() {
-    this.renderer.render(this.scene, this.camera);
+    this._render();
     return this.renderer.domElement.toDataURL('image/png');
+  }
+
+  _render() {
+    if (this.composer) this.composer.render();
+    else this.renderer.render(this.scene, this.camera);
   }
 
   // ---------- 主循環 ----------
@@ -868,8 +1324,69 @@ export class World {
       pos.needsUpdate = true;
       this.fireflies.material.opacity = 0.6 + Math.sin(t * 2.4) * 0.3;
     }
+    // 雀仔盤旋
+    this.birds.forEach((b) => {
+      const u = b.userData;
+      const a = t * u.speed + u.seed;
+      b.position.set(Math.cos(a) * u.r, u.h + Math.sin(t * 0.8 + u.seed) * 0.5, Math.sin(a) * u.r);
+      b.rotation.y = -a;
+      const flap = Math.sin(t * 9 + u.seed) * 0.7;
+      u.wl.rotation.z = flap;
+      u.wr.rotation.z = -flap;
+    });
+    // 風車葉片轉
+    if (this.windmillBlades) this.windmillBlades.rotation.z += dt * 0.9;
+    // 稻草人微微搖
+    if (this.scarecrow) this.scarecrow.rotation.z = Math.sin(t * 0.8) * 0.03;
+    // 雲影跟住雲飄
+    this.clouds.forEach((c, i) => {
+      const sh = this.cloudShadows[i];
+      if (sh) { sh.position.x = c.position.x; sh.position.z = c.position.z + 3; }
+    });
+    // 裝飾樹搖曳
+    this.decorTrees.forEach((tree, i) => {
+      tree.userData.foliage.rotation.z = Math.sin(t * 0.9 + i * 1.7) * 0.025;
+    });
+    // 動物喺牧場慢慢散步
+    Object.values(this.animals).forEach((g, ai) => {
+      const u = g.userData;
+      if (u.wait > 0) {
+        u.wait -= dt;
+      } else {
+        const dx = u.tx - g.position.x;
+        const dz = u.tz - g.position.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 0.1) {
+          u.wait = 2 + Math.random() * 4;
+          u.tx = THREE.MathUtils.clamp(u.home.x + (Math.random() - 0.5) * 3.4, 2.1, 7.0);
+          u.tz = THREE.MathUtils.clamp(u.home.z + (Math.random() - 0.5) * 1.8, 9.2, 11.3);
+        } else {
+          const sp = 0.45;
+          g.position.x += (dx / d) * sp * dt;
+          g.position.z += (dz / d) * sp * dt;
+          const targetRot = Math.atan2(dx, dz);
+          let dr = targetRot - g.rotation.y;
+          while (dr > Math.PI) dr -= Math.PI * 2;
+          while (dr < -Math.PI) dr += Math.PI * 2;
+          g.rotation.y += dr * Math.min(1, dt * 6);
+        }
+      }
+      // 牛尾搖
+      if (u.tail) u.tail.rotation.x = Math.sin(t * 1.6 + ai * 2) * 0.5;
+    });
+    // 村民企定定呼吸 + 間中望下四周
+    Object.values(this.npcs).forEach((g) => {
+      const u = g.userData;
+      g.position.y = Math.sin(t * 1.8 + u.seed) * 0.03;
+      g.rotation.y = Math.sin(t * 0.25 + u.seed) * 0.5;
+    });
+    // 主角企定嗰陣草帽輕輕搖
+    if (this.hat && !this.moving) this.hat.rotation.z = Math.sin(t * 1.2) * 0.05;
+    else if (this.hat) this.hat.rotation.z = 0;
+    // three.quarks 粒子（爆發 + 四季飄落）
+    if (this.effects) this.effects.update(dt);
 
-    this.renderer.render(this.scene, this.camera);
+    this._render();
   }
 
   _canWalk(x, z) {
@@ -883,6 +1400,8 @@ export class World {
     if (Math.hypot(x - 2.5, z + 8.8) < 1.1) return false;
     // 出貨箱
     if (Math.hypot(x + 4.2, z + 8.6) < 1.3) return false;
+    // 風車
+    if (Math.hypot(x - 2.5, z + 11) < 1.2) return false;
     return true;
   }
 }

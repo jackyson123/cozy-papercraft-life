@@ -80,3 +80,104 @@ export const ITEM_EMOJI = {
   radishSoup: '🍲', sunflowerBouquet: '💐', pumpkinPie: '🥧', strawberryCake: '🍰',
   wood: '🪵', minnow: '🐟', goldfish: '🐠', koi: '🎏', rainbow: '🌈', moon: '🌙', dragon: '🐉',
 };
+
+// ---------- 村民 NPC ----------
+// affinity：0–100；30 相熟、60 好友、100 知己
+export const NPCS = {
+  mei: {
+    name: '阿梅', emoji: '👵', color: '#f4a7b9', spot: [-5.5, -5.2],
+    title: '小島阿婆',
+    dialogues: [
+      '後生仔，田種得唔錯喎，記得淋水呀。',
+      '我煲緊蘿蔔湯，你聞唔聞到香味？',
+      '細個嗰陣呢座島得幾間屋咋，而家熱鬧多啦。',
+      '慢慢嚟，悠閒先係人生嘅真諦。',
+    ],
+    quest: { need: 'radish', count: 2, rewardCoins: 60, rewardSeeds: { strawberry: 1 }, text: '阿婆想煮蘿蔔湯，幫我搵 2 個蘿蔔嚟好嗎？' },
+  },
+  keung: {
+    name: '阿強', emoji: '👨‍🌾', color: '#5a8fc9', spot: [6.8, 5.2],
+    title: '釣魚高手',
+    dialogues: [
+      '呢條河嘅魚精過人，要有耐性先釣到。',
+      '我琴日釣到條錦鯉，靚到唔捨得賣。',
+      '落雨嗰陣魚會游近水面，係釣魚好時機。',
+      '傳說龍魚？聽講夜晚先會出現…',
+    ],
+    quest: { need: 'minnow', count: 1, rewardCoins: 50, rewardSeeds: { radish: 2 }, text: '我想用小鯽魚做魚餌，釣一條畀我得唔得？' },
+  },
+  fa: {
+    name: '小花', emoji: '👧', color: '#f2c230', spot: [0.5, 4.8],
+    title: '小島小朋友',
+    dialogues: [
+      '哥哥姐姐！你種嘅向日葵好靚呀！',
+      '我想要草莓蛋糕做生日禮物…',
+      '小雞好得意，我成日餵佢食嘢。',
+      '第日我要做小島最叻嘅農夫！',
+    ],
+    quest: { need: 'strawberry', count: 2, rewardCoins: 70, rewardSeeds: { sunflower: 2 }, text: '我好想食草莓呀，幫我搵 2 粒草莓啦！' },
+  },
+};
+
+// ---------- 每日任務（每日按日期抽 3 個）----------
+export const DAILY_TASKS = [
+  { id: 'plant3', kind: 'plant', target: 3, name: '種 3 格田', reward: 30 },
+  { id: 'water4', kind: 'water', target: 4, name: '淋 4 格田', reward: 30 },
+  { id: 'harvest2', kind: 'harvest', target: 2, name: '收成 2 個作物', reward: 40 },
+  { id: 'fish1', kind: 'fish', target: 1, name: '釣到 1 條魚', reward: 40 },
+  { id: 'fish3', kind: 'fish', target: 3, name: '釣到 3 條魚', reward: 80 },
+  { id: 'chop1', kind: 'chop', target: 1, name: '斬 1 棵樹', reward: 30 },
+  { id: 'feed1', kind: 'feed', target: 1, name: '餵 1 隻動物', reward: 30 },
+  { id: 'cook1', kind: 'cook', target: 1, name: '煮 1 味餸', reward: 50 },
+  { id: 'earn150', kind: 'earn', target: 150, name: '賣嘢賺 150 金幣', reward: 60 },
+  { id: 'bottle1', kind: 'bottle', target: 1, name: '開 1 個漂流瓶', reward: 40 },
+  { id: 'gift1', kind: 'gift', target: 1, name: '送 1 份禮物畀村民', reward: 40 },
+];
+
+// ---------- 主線任務（順序完成）----------
+export const QUESTS = [
+  { id: 'q1', kind: 'plant', target: 4, name: '開荒：種滿 4 格田', reward: 50, rewardSeeds: { radish: 2 } },
+  { id: 'q2', kind: 'water', target: 4, name: '灌溉：淋水 4 格田', reward: 50, rewardSeeds: { strawberry: 1 } },
+  { id: 'q3', kind: 'harvest', target: 2, name: '豐收：收成 2 個作物', reward: 80, rewardSeeds: { pumpkin: 1 } },
+  { id: 'q4', kind: 'fish', target: 1, name: '初試釣魚：釣到第一條魚', reward: 80, rewardSeeds: { sunflower: 2 } },
+  { id: 'q5', kind: 'cook', target: 1, name: '入廚：煮出第一味餸', reward: 100, rewardSeeds: { strawberry: 2 } },
+  { id: 'q6', kind: 'earn', target: 500, name: '小富翁：累計賺 500 金幣', reward: 120, rewardSeeds: { pumpkin: 2 } },
+  { id: 'q7', kind: 'house', target: 2, name: '安居：小屋升到 Lv.2', reward: 150, rewardSeeds: { sunflower: 3 } },
+  { id: 'q8', kind: 'fishKinds', target: 5, name: '釣魚達人：圖鑑收集 5 種魚', reward: 200, rewardSeeds: { strawberry: 3, pumpkin: 2 } },
+];
+
+// ---------- 成就 ----------
+export const ACHIEVEMENTS = [
+  { id: 'first-harvest', name: '第一個收成', desc: '收成第一個作物', icon: '🌱' },
+  { id: 'harvest-10', name: '豐收農夫', desc: '累計收成 10 個作物', icon: '🧺' },
+  { id: 'fish-1', name: '初釣者', desc: '釣到第一條魚', icon: '🎣' },
+  { id: 'fish-10', name: '釣魚好手', desc: '累計釣到 10 條魚', icon: '🐟' },
+  { id: 'fish-all', name: '魚王', desc: '圖鑑收集齊 6 種魚', icon: '🐉' },
+  { id: 'cook-1', name: '初試廚藝', desc: '煮出第一味餸', icon: '🍳' },
+  { id: 'cook-all', name: '小島名廚', desc: '煮齊 4 味餸', icon: '👨‍🍳' },
+  { id: 'earn-500', name: '小富翁', desc: '累計賺 500 金幣', icon: '💰' },
+  { id: 'earn-2000', name: '大富翁', desc: '累計賺 2000 金幣', icon: '💎' },
+  { id: 'bottle-1', name: '漂流瓶', desc: '開第一個漂流瓶', icon: '🍾' },
+  { id: 'friend-1', name: '新朋友', desc: '同任何村民成為好友（親密度 60）', icon: '💛' },
+  { id: 'seasons-4', name: '四季島民', desc: '經歷齊春夏秋冬四個季節', icon: '🍂' },
+  { id: 'day-7', name: '一星期島民', desc: '喺小島住滿 7 日', icon: '📅' },
+  { id: 'quest-all', name: '主線完成', desc: '完成全部主線任務', icon: '🏆' },
+];
+
+// ---------- 玩家等級 ----------
+export const RANKS = [
+  { xp: 0, name: '見習島民' },
+  { xp: 100, name: '小島新手' },
+  { xp: 250, name: '悠閒農夫' },
+  { xp: 500, name: '釣魚達人' },
+  { xp: 900, name: '小島名廚' },
+  { xp: 1500, name: '悠閒大師' },
+];
+
+export function rankForXp(xp) {
+  let r = RANKS[0];
+  for (const cand of RANKS) if (xp >= cand.xp) r = cand;
+  const idx = RANKS.indexOf(r);
+  const next = RANKS[idx + 1] || null;
+  return { rank: r, next, idx };
+}

@@ -32,6 +32,17 @@ export function defaultState() {
     totalEarned: 0,
     muted: false,
     seenPostcard: false,
+    // v1.1 新增（舊存檔冇呢啲欄位，load() 會用預設值補齊）
+    xp: 0,
+    achievements: {}, // { achievementId: true }
+    stats: { harvests: 0, fishCaught: 0, dishesCooked: 0, treesChopped: 0, giftsGiven: 0 },
+    dailyTasks: { date: '', items: [] }, // { id, progress, done, claimed }
+    questIdx: 0, // 主線做到第幾個
+    questProgress: 0,
+    npcAffinity: {}, // { npcId: 0–100 }
+    npcQuestDay: {}, // { npcId: 'YYYY-MM-DD' } 每日可幫一次
+    seasonsSeen: [],
+    musicOn: true,
   };
 }
 
@@ -50,6 +61,18 @@ class GameState {
       // 補齊新版本可能新增嘅欄位
       if (!this.state.plots || this.state.plots.length !== 12) this.state.plots = defaultState().plots;
       if (!this.state.trees || this.state.trees.length !== 5) this.state.trees = defaultState().trees;
+      // 巢狀物件要深合併，唔好等舊存檔漏咗新 key 就 undefined
+      const d = defaultState();
+      this.state.stats = { ...d.stats, ...(data.stats || {}) };
+      this.state.achievements = data.achievements || {};
+      this.state.npcAffinity = data.npcAffinity || {};
+      this.state.npcQuestDay = data.npcQuestDay || {};
+      this.state.dailyTasks = data.dailyTasks && Array.isArray(data.dailyTasks.items) ? data.dailyTasks : d.dailyTasks;
+      if (!Array.isArray(this.state.seasonsSeen)) this.state.seasonsSeen = d.seasonsSeen;
+      if (typeof this.state.xp !== 'number') this.state.xp = 0;
+      if (typeof this.state.questIdx !== 'number') this.state.questIdx = 0;
+      if (typeof this.state.questProgress !== 'number') this.state.questProgress = 0;
+      if (typeof this.state.musicOn !== 'boolean') this.state.musicOn = true;
     } catch {
       this.state = defaultState();
     }
