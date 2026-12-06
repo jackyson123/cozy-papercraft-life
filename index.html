@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-Hant-HK">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#f6ead2" />
+  <title>悠閒人生 · Cozy Papercraft Life</title>
+  <meta name="description" content="3D 療癒系紙藝休閒模擬遊戲：種田、釣魚、伐木、養動物、煮飯、出貨賺錢，仲有現實天氣同步同雲端漂流瓶。" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌸</text></svg>" />
+</head>
+<body>
+  <div id="app" class="fixed inset-0 overflow-hidden bg-[#f6ead2]">
+    <!-- 3D 場景 -->
+    <div id="game-container" class="absolute inset-0"></div>
+
+    <!-- 頂部 HUD -->
+    <header class="pointer-events-none absolute left-0 right-0 top-0 z-20 flex items-start justify-between gap-2 p-3">
+      <div class="rounded-2xl bg-white/85 px-3 py-2 shadow-lg backdrop-blur">
+        <h1 class="text-lg font-black leading-none text-[#5b4632]">悠閒人生</h1>
+        <p class="mt-0.5 text-[11px] font-medium text-[#8a7a5a]">Cozy Papercraft Life</p>
+      </div>
+      <div class="flex flex-col items-end gap-1.5">
+        <div class="flex items-center gap-1.5">
+          <span id="hud-coins" class="rounded-full bg-white/85 px-3 py-1.5 text-sm font-bold text-[#8a5a3b] shadow backdrop-blur">🪙 100</span>
+          <span id="hud-day" class="rounded-full bg-white/85 px-3 py-1.5 text-sm font-bold text-[#5b4632] shadow backdrop-blur">第 1 天</span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <span id="hud-time" class="rounded-full bg-white/85 px-3 py-1 text-xs font-bold text-[#5b4632] shadow backdrop-blur">☀️ 08:00</span>
+          <span id="hud-weather" class="rounded-full bg-white/85 px-3 py-1 text-xs font-bold text-[#5b4632] shadow backdrop-blur">🌤️ 晴</span>
+          <span id="hud-season" class="rounded-full bg-white/85 px-3 py-1 text-xs font-bold text-[#5b4632] shadow backdrop-blur">🌸 春櫻</span>
+        </div>
+        <div class="pointer-events-auto flex items-center gap-1.5">
+          <button id="btn-sleep" class="rounded-full bg-[#5b4632]/90 px-3 py-1.5 text-xs font-bold text-white shadow" title="瞓覺去聽日">😴 瞓覺</button>
+          <button id="btn-sound" class="rounded-full bg-white/85 px-3 py-1.5 text-xs font-bold text-[#5b4632] shadow backdrop-blur" title="音效開關">🔊</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- 互動提示 -->
+    <div id="interact-prompt" class="pointer-events-none absolute left-1/2 top-[22%] z-20 hidden -translate-x-1/2">
+      <span class="rounded-full bg-[#5b4632]/90 px-4 py-2 text-sm font-bold text-white shadow-lg">按 <b class="text-[#f2c230]">E</b>：<span id="interact-label">互動</span></span>
+    </div>
+
+    <!-- 釣魚小遊戲 -->
+    <div id="fishing-ui" class="absolute left-1/2 top-[30%] z-20 hidden w-[min(92vw,380px)] -translate-x-1/2 rounded-3xl bg-white/90 p-4 shadow-xl backdrop-blur">
+      <p id="fish-status" class="text-center text-sm font-bold text-[#5b4632]">等魚上釣…</p>
+      <div id="fish-bar" class="relative mt-3 h-5 overflow-hidden rounded-full bg-[#e8dcc8]">
+        <div id="fish-zone" class="absolute top-0 h-full bg-[#7fb069]/70" style="left:35%;width:30%"></div>
+        <div id="fish-marker" class="absolute top-0 h-full w-2 bg-[#e8703a]" style="left:10%"></div>
+      </div>
+      <button id="btn-pull" class="mt-4 w-full rounded-2xl bg-[#e8703a] py-3 text-base font-black text-white shadow active:scale-95">🎣 拉竿！</button>
+      <button id="btn-fish-cancel" class="mt-2 w-full rounded-2xl bg-[#e8dcc8] py-2 text-sm font-bold text-[#5b4632] active:scale-95">收竿唔釣喇</button>
+    </div>
+
+    <!-- 虛擬搖桿（手機） -->
+    <div id="joystick" class="absolute bottom-24 left-4 z-20 h-32 w-32 rounded-full bg-white/25 shadow-inner backdrop-blur-sm">
+      <div id="joystick-knob" class="absolute left-1/2 top-1/2 h-14 w-14 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/85 shadow-lg"></div>
+    </div>
+    <!-- 互動掣（手機） -->
+    <button id="btn-action" class="absolute bottom-28 right-4 z-20 h-20 w-20 rounded-full bg-[#e8703a] text-base font-black text-white shadow-xl active:scale-90">互動</button>
+
+    <!-- 底部工具欄 -->
+    <nav class="absolute bottom-0 left-0 right-0 z-20 flex gap-1.5 overflow-x-auto bg-white/80 px-2 pb-[max(0.6rem,env(safe-area-inset-bottom))] pt-2 shadow-[0_-2px_16px_rgba(91,70,50,0.12)] backdrop-blur">
+      <button data-panel="backpack" class="tool-btn">🎒<span>背包</span></button>
+      <button data-panel="shop" class="tool-btn">🛒<span>商店</span></button>
+      <button data-panel="cook" class="tool-btn">🍳<span>廚房</span></button>
+      <button data-panel="ship" class="tool-btn">📦<span>出貨</span></button>
+      <button data-panel="book" class="tool-btn">📖<span>圖鑑</span></button>
+      <button data-panel="bottle" class="tool-btn">🍾<span>漂流瓶</span></button>
+      <button data-panel="postcard" class="tool-btn">💌<span>明信片</span></button>
+      <button data-panel="settings" class="tool-btn">⚙️<span>設定</span></button>
+    </nav>
+
+    <!-- 彈窗 -->
+    <div id="panel-overlay" class="absolute inset-0 z-30 hidden items-end justify-center bg-black/30 sm:items-center">
+      <div id="panel" class="max-h-[78vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-[#fffaf0] p-5 shadow-2xl sm:rounded-3xl">
+        <div class="mb-3 flex items-center justify-between">
+          <h2 id="panel-title" class="text-xl font-black text-[#5b4632]">標題</h2>
+          <button id="panel-close" class="rounded-full bg-[#e8dcc8] px-3 py-1 text-sm font-bold text-[#5b4632]">✕ 閂</button>
+        </div>
+        <div id="panel-body" class="text-sm text-[#5b4632]"></div>
+      </div>
+    </div>
+
+    <!-- Toast -->
+    <div id="toasts" class="pointer-events-none absolute left-1/2 top-24 z-40 flex w-[min(92vw,420px)] -translate-x-1/2 flex-col items-center gap-2"></div>
+
+    <!-- 開場 -->
+    <div id="splash" class="absolute inset-0 z-50 flex flex-col items-center justify-center bg-[#f6ead2]/95 p-6 text-center">
+      <div class="text-6xl">🌸🏝️🌻</div>
+      <h1 class="mt-4 text-4xl font-black text-[#5b4632]">悠閒人生</h1>
+      <p class="mt-1 text-sm font-bold tracking-widest text-[#8a7a5a]">COZY PAPERCRAFT LIFE</p>
+      <p class="mt-4 max-w-xs text-sm leading-relaxed text-[#5b4632]">
+        一座懸浮喺半空嘅紙藝小島。<br />種田、釣魚、養動物、煮飯，<br />慢慢過每一日。
+      </p>
+      <p class="mt-3 max-w-xs text-xs leading-relaxed text-[#8a7a5a]">
+        電腦：WASD / 方向鍵行，E 互動，滾輪縮放<br />手機：左下搖桿行，右下「互動」掣
+      </p>
+      <button id="btn-start" class="mt-6 rounded-full bg-[#e8703a] px-8 py-3.5 text-lg font-black text-white shadow-xl active:scale-95">🌱 開始悠閒生活</button>
+      <p class="mt-3 text-[11px] text-[#8a7a5a]">免費遊玩 · 進度存喺呢部裝置 · 唔使註冊</p>
+    </div>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

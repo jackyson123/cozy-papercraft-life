@@ -1,0 +1,1 @@
+{"$schema":"https://openapi.vercel.sh/vercel.json","headers":[{"headers":[{"key":"Cache-Control","value":"s-maxage=300, stale-while-revalidate=60"}],"source":"/api/weather"},{"headers":[{"key":"Cache-Control","value":"no-store"}],"source":"/api/bottles"}],"rewrites":[{"destination":"/index.html","source":"/(.*)"}]}

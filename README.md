@@ -1,0 +1,82 @@
+# 悠閒人生 · Cozy Papercraft Life 🌸🏝️🌻
+
+3D 療癒系紙藝休閒模擬網頁遊戲：種田、釣魚、伐木、養動物、煮飯、出貨賺錢，仲有現實天氣同步同雲端漂流瓶。全部免費，唔使註冊，進度存喺玩家自己部裝置。
+
+## 玩法
+
+- 🌱 **種田**：蘿蔔、草莓、南瓜、向日葵 — 播種、淋水、收成（落雨會自動淋田）
+- 🎣 **釣魚**：河邊拉竿時機小遊戲 + 6 種魚圖鑑（包括傳說龍魚）
+- 🪵 **伐木**：斬樹攞木材，兩日後再生
+- 🐾 **動物**：小雞（雞蛋）、綿羊（羊毛）、乳牛（牛奶）— 餵食、收產
+- 🍳 **烹飪**：蘿蔔湯、向日葵花束、南瓜派、草莓蛋糕（要升級小屋解鎖）
+- 📦 **出貨賺錢**：將收成放上出貨箱換金幣，升級小屋、工具、牧場
+- 🌦️ **現實天氣同步**：開咗之後跟住香港真實天氣 — 現實落雨遊戲落雨兼自動淋田；現實夜晚小屋著燈、有螢火蟲
+- 🍾 **雲端漂流瓶**：每日河邊沖上一個漂流瓶，入面係其他玩家嘅治癒短句（有時有稀有種子禮物）；你都可以寫紙條掟入河
+- 💌 **明信片存檔**：拍一張帶郵戳嘅明信片，存檔編碼成通行碼 / 分享連結，喺另一部裝置繼續玩
+- 🍂 **四季主題**：春櫻、夏綠、秋楓、冬雪 — 自動跟日期換季，亦可以手動揀
+
+## 技術
+
+- Vite + Vanilla JS + Three.js（程序化紙藝：Canvas 紙纖維紋理、瓦楞紙板剖面、PCFSoftShadowMap 柔和影，唔用外部 .glb 模型）
+- GSAP 做動畫 easing（行路彈跳、季節換色、UI 彈出）
+- Tailwind CSS v4
+- Vercel Serverless Functions：`/api/weather`（Open-Meteo 免費，唔使 Key）、`/api/bottles`（Vercel KV，有就用，冇就本地模式）
+- 手機優先：虛擬搖桿 + 互動掣，390px 零橫向溢出
+
+## 專案結構
+
+```text
+cozy-papercraft-life/
+├── index.html                 # 遊戲頁面（HUD、工具欄、彈窗、搖桿）
+├── package.json
+├── vite.config.js
+├── vercel.json                # SPA rewrite + API 快取策略
+├── .env.example               # 全部環境變數都係選填
+├── .github/workflows/ci.yml   # push/PR 自動 build 檢查
+├── api/
+│   ├── weather.js             # GET /api/weather（Open-Meteo，失敗回傳模擬天氣）
+│   └── bottles.js             # GET/POST /api/bottles（Vercel KV 或本地備援）
+├── public/
+└── src/
+    ├── main.js                # 入口：輸入、UI、彈窗、主循環
+    ├── scene.js               # Three.js 紙藝小島世界
+    ├── game.js                # 遊戲邏輯（農田、釣魚、動物、烹飪、漂流瓶、明信片）
+    ├── state.js               # GameState 單例 + localStorage 存檔
+    ├── constants.js           # 全部數值（作物、魚、食譜、升級、季節）
+    ├── eventbus.js            # EventBus
+    ├── paper.js               # Canvas 紙紋理 + 紙板工具
+    └── style.css              # Tailwind + 自訂樣式
+```
+
+## 本地開發
+
+```bash
+npm install
+npm run dev      # http://localhost:3000
+npm run build    # 輸出到 dist/
+```
+
+## GitHub 推送 + Vercel 一鍵部署
+
+```bash
+# 1. GitHub 建一個新 repo（例如 cozy-papercraft-life），然後：
+git init
+git add .
+git commit -m "悠閒人生 v1.0"
+git branch -M main
+git remote add origin https://github.com/<你嘅用戶名>/cozy-papercraft-life.git
+git push -u origin main
+
+# 2. Vercel：vercel.com → Add New → Project → Import 呢個 repo → Deploy
+#    唔使設定任何環境變數，部署完即刻玩得。
+#    想漂流瓶跨玩家共享：Vercel Dashboard → Storage → 建立 KV，
+#    再喺 Project → Settings → Environment Variables 加入
+#    KV_REST_API_URL 同 KV_REST_API_TOKEN（Dashboard 會自動注入）。
+#    每個 PR 都會自動有一個 Preview 部署連結。
+```
+
+## 免費說明
+
+- 天氣用 Open-Meteo，免費、唔使 API Key；斷網會用本地模擬天氣。
+- 漂流瓶冇接 KV 都玩得（伺服器記憶體 + 內置訊息），只係重啟會 reset。
+- 遊戲本身完全免費，冇任何收費項目。
