@@ -4,6 +4,7 @@ import { EffectComposer, RenderPass, EffectPass, BloomEffect, VignetteEffect } f
 import { WORLD_SIZE, PLAYER_SPEED, SEASONS, CROPS, NPCS } from './constants.js';
 import { paperMaterial, makeCardboardTexture, makeWaterTexture, edgedBox, paperCylinder, crossCard, makeFaceTexture } from './paper.js';
 import { Effects } from './particles.js';
+import { buildDoorstep } from './doorstep.js';
 
 // 紙藝規格（papercraft skill）：
 // BRIEF  懸浮紙藝小島：暖紙色、泥土剖面、草皮頂、河、屋、農田、牧場
@@ -66,6 +67,7 @@ export class World {
     this._buildSky();
     this._buildIsland();
     this._buildHouse();
+    buildDoorstep(this);
     this._buildFarm();
     this._buildRiver();
     this._buildTrees();
