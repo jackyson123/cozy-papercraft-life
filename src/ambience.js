@@ -1,4 +1,5 @@
-// 環境音效 — WebAudio 程序生成，唔使音檔、唔使網絡
+// 環境音效 — v1.3.0 音效分檔：public/assets/audio/ 風/雨/雀鳴 loop（唔壓縮 WAV），
+// 載入失敗自動退回 WebAudio 程序生成。蟲鳴仍程序生成。
 // 風聲（濾波噪音 + 慢 LFO 起伏）、日頭雀鳴、夜晚蟲鳴、落雨雨聲。
 // 只喺用戶撳掣之後先 start()（瀏覽器 autoplay 政策 + 唔好一開頁就出聲）。
 // 音量刻意壓低，做背景層，唔搶背景音樂同小音效。
@@ -61,7 +62,12 @@ export class Ambience {
       return gain;
     };
 
-    // 風：低頻帶通，LFO 慢慢起伏
+    // v1.3.0 資產音檔 loop（風/雨/雀），失敗唔影響程序音
+    this._loadLoop('assets/audio/wind-loop.wav', 0.5, 'windFileGain');
+    this._loadLoop('assets/audio/rain-loop.wav', this.mode.raining ? 0.55 : 0, 'rainFileGain');
+    this._loadLoop('assets/audio/birds-loop.wav', this.mode.night || this.mode.raining ? 0 : 0.8, 'birdsFileGain');
+
+    // 風：低頻帶通，LFO 慢慢起伏（資產檔上面，呢層做底）
     this.windGain = noise('bandpass', 420, 0.45);
     this.windGain.gain.value = 0.035;
     const lfo = ctx.createOscillator();
@@ -78,6 +84,25 @@ export class Ambience {
 
     // 雀鳴 / 蟲鳴：定時隨機一聲，唔好密
     this.timer = setInterval(() => this._chirp(), 2600);
+  }
+
+  _loadLoop(url, volume, key) {
+    fetch(url)
+      .then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+      .then((buf) => this.ctx && this.ctx.decodeAudioData(buf))
+      .then((audio) => {
+        if (!audio || !this.ctx) return;
+        const src = this.ctx.createBufferSource();
+        src.buffer = audio;
+        src.loop = true;
+        const gain = this.ctx.createGain();
+        gain.gain.value = volume;
+        src.connect(gain);
+        gain.connect(this.master);
+        src.start();
+        this[key] = gain;
+      })
+      .catch(() => { /* 資產載入唔到就用程序音，唔好彈錯 */ });
   }
 
   stop() {
@@ -100,6 +125,9 @@ export class Ambience {
         this.windGain.gain.cancelScheduledValues(t);
         this.windGain.gain.linearRampToValueAtTime(this.mode.night ? 0.022 : 0.035, t + 1.2);
       }
+      if (this.rainFileGain) this.rainFileGain.gain.linearRampToValueAtTime(this.mode.raining ? 0.55 : 0, t + 1.2);
+      if (this.birdsFileGain) this.birdsFileGain.gain.linearRampToValueAtTime(this.mode.night || this.mode.raining ? 0 : 0.8, t + 1.2);
+      if (this.windFileGain) this.windFileGain.gain.linearRampToValueAtTime(this.mode.night ? 0.32 : 0.5, t + 1.2);
     }
   }
 

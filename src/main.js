@@ -651,7 +651,7 @@ function renderPanel() {
       <p class="mt-1 text-xs text-[#8a7a5a]">切換畫質會重新載入頁面，進度會保留。</p>
       <p class="mb-2 mt-4 font-bold">🗑️ 存檔</p>
       <button class="panel-btn" id="reset-save" style="color:#c65a4a">重新開始（會清晒所有進度）</button>
-      <p class="mt-4 text-xs leading-relaxed text-[#8a7a5a]">悠閒人生 v1.2 · 免費遊玩 · 進度存喺呢部裝置（localStorage）· 天氣用 Open-Meteo 免費 API，漂流瓶用 Vercel KV（冇設定都會用本地模式，唔會報錯）。</p>`;
+      <p class="mt-4 text-xs leading-relaxed text-[#8a7a5a]">悠閒人生 v1.3 · 免費遊玩 · 進度存喺呢部裝置（localStorage）· 天氣用 Open-Meteo 免費 API，漂流瓶用 Vercel KV（冇設定都會用本地模式，唔會報錯）。</p>`;
     body.querySelectorAll('[data-season]').forEach((b) => b.addEventListener('click', () => { game.setSeason(b.dataset.season); renderPanel(); updateHUD(); }));
     $('season-auto').addEventListener('click', () => { game.autoSeason(); renderPanel(); updateHUD(); toast('已經跟返現實日期換季 🌍'); });
     $('weather-toggle').addEventListener('click', () => { game.setWeatherSync(!s.weatherSync); renderPanel(); updateHUD(); });

@@ -10,6 +10,30 @@ import { isHD } from './quality.js';
 
 const textureCache = new Map();
 
+// v1.3.0 高清資產：1024 貼圖獨立檔放 public/assets/textures/，唔壓縮唔塞單檔。
+// HD 模式載入資產檔；標準模式用返程序生成 256，舊機載入快啲。
+const assetLoader = typeof document !== 'undefined' ? new THREE.TextureLoader() : null;
+export function assetTexture(name) {
+  const key = `asset|${name}`;
+  if (textureCache.has(key)) return textureCache.get(key);
+  const tex = assetLoader.load(`assets/textures/${name}-1024.png`);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  textureCache.set(key, tex);
+  return tex;
+}
+export function roofMaterial() {
+  if (!isHD()) return paperMaterial('#b85c42');
+  const tex = assetTexture('roof'); tex.repeat.set(2, 1);
+  return new THREE.MeshStandardMaterial({ map: tex, bumpMap: tex, bumpScale: 0.25, roughness: 0.95, metalness: 0 });
+}
+export function stoneMaterial(repeat = [1, 1]) {
+  if (!isHD()) return paperMaterial('#c9c2b4');
+  const tex = assetTexture('stone'); tex.repeat.set(repeat[0], repeat[1]);
+  return new THREE.MeshStandardMaterial({ map: tex, bumpMap: tex, bumpScale: 0.2, roughness: 0.97, metalness: 0 });
+}
+
 // 高清模式用 512 紋理，標準模式 256（設定頁可切換，見 quality.js）
 const texSize = () => (isHD() ? 512 : 256);
 const texAniso = () => (isHD() ? 8 : 2);
@@ -94,6 +118,7 @@ export function makePaperTexture(base, { fibre = 90, speckle = 260, size = texSi
 
 // 瓦楞紙板剖面紋理：橫向波浪紋（小島側面泥土層用）
 export function makeCardboardTexture(base = '#c9a06a') {
+  if (isHD()) return assetTexture('cardboard');
   const key = `cardboard|${base}|${texSize()}`;
   if (textureCache.has(key)) return textureCache.get(key);
   const rand = seeded(`cardboard|${base}`);
@@ -131,6 +156,7 @@ export function makeCardboardTexture(base = '#c9a06a') {
 
 // 水面紋理：淡藍紙 + 白色波紋圈
 export function makeWaterTexture() {
+  if (isHD()) return assetTexture('water');
   const key = `water|${texSize()}`;
   if (textureCache.has(key)) return textureCache.get(key);
   const rand = seeded('water');
@@ -156,6 +182,7 @@ export function makeWaterTexture() {
 
 // 木紋紋理：橫向木紋線 + 少量木結（橋板、碼頭、出貨箱、圍欄用）
 export function makeWoodTexture(base = '#c9a06a') {
+  if (isHD()) return assetTexture('wood');
   const size = texSize();
   const key = `wood|${base}|${size}`;
   if (textureCache.has(key)) return textureCache.get(key);
@@ -207,6 +234,7 @@ export function makeWoodTexture(base = '#c9a06a') {
 // 草地紋理：近中性淺底 + 草葉短筆觸，顏色由 material.color（季節色）決定，
 // 所以四季換色唔使重新生成紋理，冬雪亦唔會綠到出奇。
 export function makeGrassTexture() {
+  if (isHD()) return assetTexture('grass');
   const size = texSize();
   const key = `grass|${size}`;
   if (textureCache.has(key)) return textureCache.get(key);
@@ -255,6 +283,14 @@ export function woodMaterial(base, { repeat = [1, 1], bump = 0.3 } = {}) {
 
 // 死啞面紙材質：roughness 0.95、metalness 0，冇反光（papercraft law 2）
 export function paperMaterial(base, { repeat = [1, 1], bump = 0.35 } = {}) {
+  if (isHD()) {
+    const tex = assetTexture('paper');
+    const mat = new THREE.MeshStandardMaterial({
+      map: tex, bumpMap: tex, bumpScale: bump * 0.5,
+      color: base, roughness: 0.95, metalness: 0,
+    });
+    return mat;
+  }
   const tex = makePaperTexture(base);
   tex.repeat.set(repeat[0], repeat[1]);
   return new THREE.MeshStandardMaterial({

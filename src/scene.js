@@ -2,12 +2,13 @@ import * as THREE from 'three';
 import gsap from 'gsap';
 import { EffectComposer, RenderPass, EffectPass, BloomEffect, VignetteEffect } from 'postprocessing';
 import { WORLD_SIZE, PLAYER_SPEED, SEASONS, CROPS, NPCS } from './constants.js';
-import { paperMaterial, makeCardboardTexture, makeWaterTexture, makeGrassTexture, woodMaterial, edgedBox, edgedWoodBox, paperCylinder, crossCard, makeFaceTexture } from './paper.js';
+import { paperMaterial, makeCardboardTexture, makeWaterTexture, makeGrassTexture, woodMaterial, edgedBox, edgedWoodBox, paperCylinder, crossCard, makeFaceTexture, roofMaterial } from './paper.js';
 import { isHD } from './quality.js';
 import { Effects } from './particles.js';
 import { buildDoorstep } from './doorstep.js';
 import { buildLivingRoom } from './livingroom.js';
 import { buildRooftop } from './rooftop.js';
+import { buildDetail, updateDetail } from './detail.js';
 
 // 紙藝規格（papercraft skill）：
 // BRIEF  懸浮紙藝小島：暖紙色、泥土剖面、草皮頂、河、屋、農田、牧場
@@ -36,6 +37,9 @@ export class World {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    // v1.3.0：ACES 電影感色調映射（單次，唔疊後處理 grade），曝光保守唔洗白
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = this.hd ? 1.12 : 1.05;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
@@ -85,6 +89,7 @@ export class World {
     this._buildSkyLife();
     this._buildRain();
     this._buildFireflies();
+    buildDetail(this); // v1.3.0 細節層（遠山/草叢/石板路/蘆葦）
 
     this.resize();
     window.addEventListener('resize', () => this.resize());
@@ -148,6 +153,24 @@ export class World {
     this.moonCore.lookAt(0, 2, 0);
     this.moonCore.visible = false;
     this.scene.add(this.moonCore);
+    // v1.3.0 夜空星點（紙藝小圓點，夜晚先顯示）
+    const starCount = this.hd ? 420 : 180;
+    const starPos = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const e = 0.25 + Math.random() * 1.25;
+      const r = 82;
+      starPos[i * 3] = Math.cos(a) * Math.cos(e) * r;
+      starPos[i * 3 + 1] = Math.sin(e) * r;
+      starPos[i * 3 + 2] = Math.sin(a) * Math.cos(e) * r;
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    this.stars = new THREE.Points(starGeo, new THREE.PointsMaterial({
+      color: '#f4f6ff', size: 0.55, transparent: true, opacity: 0,
+      fog: false, depthWrite: false, sizeAttenuation: true,
+    }));
+    this.scene.add(this.stars);
   }
 
   _paintSky(phase) {
@@ -192,7 +215,8 @@ export class World {
     this.sun.shadow.camera.bottom = -20;
     this.sun.shadow.camera.far = 60;
     this.sun.shadow.bias = -0.0005;
-    this.sun.shadow.normalBias = 0.03; // 減紙面影痤瘡，唔使推 bias 到漏光
+    this.sun.shadow.normalBias = 0.03;
+    this.sun.shadow.radius = this.hd ? 4 : 2; // 軟影邊緣 // 減紙面影痤瘡，唔使推 bias 到漏光
     this.scene.add(this.sun);
 
     // 前方補光：主光約 1/3，唔好等向鏡頭嘅卡片變灰
@@ -258,7 +282,7 @@ export class World {
     walls.position.y = 1.3;
     house.add(walls);
     // 屋頂：兩塊斜紙板
-    const roofMat = paperMaterial('#d96f5a');
+    const roofMat = roofMaterial(); // v1.3.0 HD 1024 屋瓦資產
     for (const s of [-1, 1]) {
       const slope = new THREE.Mesh(new THREE.BoxGeometry(4.9, 0.16, 2.3), roofMat);
       slope.position.set(0, 3.35, s * 0.95);
@@ -1160,6 +1184,7 @@ export class World {
       this.sunCore.visible = false;
       this.moonDisc.visible = true;
       this.moonCore.visible = true;
+      if (this.stars) this.stars.material.opacity = 0.9;
     } else if (dusk) {
       // 黃昏金光：暖橙主光、太陽貼近地平線
       this.sun.intensity = 1.5;
@@ -1177,6 +1202,7 @@ export class World {
       this.sunCore.lookAt(0, 2, 0);
       this.moonDisc.visible = false;
       this.moonCore.visible = false;
+      if (this.stars) this.stars.material.opacity = 0.25;
     } else {
       this.sun.intensity = 2.4;
       this.sun.color.set('#ffe3b3');
@@ -1193,6 +1219,7 @@ export class World {
       this.sunCore.lookAt(0, 2, 0);
       this.moonDisc.visible = false;
       this.moonCore.visible = false;
+      if (this.stars) this.stars.material.opacity = 0;
     }
   }
 
@@ -1416,6 +1443,7 @@ export class World {
     else if (this.hat) this.hat.rotation.z = 0;
     // three.quarks 粒子（爆發 + 四季飄落）
     if (this.effects) this.effects.update(dt);
+    updateDetail(this, t); // 蘆葦搖擺 + 浮塵
 
     this._render();
   }

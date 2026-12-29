@@ -14,10 +14,11 @@
   },
   "name": "cozy-papercraft-life",
   "scripts": {
-    "build": "vite build",
+    "build": "node scripts/generate-assets.mjs && vite build",
     "dev": "vite",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "assets": "node scripts/generate-assets.mjs"
   },
   "type": "module",
-  "version": "1.2.0"
+  "version": "1.3.0"
 }
