@@ -2,10 +2,12 @@ import * as THREE from 'three';
 import gsap from 'gsap';
 import { EffectComposer, RenderPass, EffectPass, BloomEffect, VignetteEffect } from 'postprocessing';
 import { WORLD_SIZE, PLAYER_SPEED, SEASONS, CROPS, NPCS } from './constants.js';
-import { paperMaterial, makeCardboardTexture, makeWaterTexture, edgedBox, paperCylinder, crossCard, makeFaceTexture } from './paper.js';
+import { paperMaterial, makeCardboardTexture, makeWaterTexture, makeGrassTexture, woodMaterial, edgedBox, edgedWoodBox, paperCylinder, crossCard, makeFaceTexture } from './paper.js';
+import { isHD } from './quality.js';
 import { Effects } from './particles.js';
 import { buildDoorstep } from './doorstep.js';
 import { buildLivingRoom } from './livingroom.js';
+import { buildRooftop } from './rooftop.js';
 
 // 紙藝規格（papercraft skill）：
 // BRIEF  懸浮紙藝小島：暖紙色、泥土剖面、草皮頂、河、屋、農田、牧場
@@ -29,7 +31,8 @@ export class World {
     this.timeOfDay = 8;
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.hd = isHD();
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.hd ? 2 : 1.5));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -37,7 +40,8 @@ export class World {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#fdf3e3');
-    this.scene.fog = new THREE.Fog('#fdf3e3', 38, 70);
+    // 霧效保守升級：高清模式霧推遠少少，遠景清楚啲但唔加體積霧／透明 overlay
+    this.scene.fog = new THREE.Fog('#fdf3e3', this.hd ? 44 : 38, this.hd ? 82 : 70);
 
     this.camera = new THREE.PerspectiveCamera(28, 1, 0.1, 200);
     this.cameraPos = new THREE.Vector3(0, 14, 14);
@@ -70,6 +74,7 @@ export class World {
     this._buildHouse();
     buildDoorstep(this);
     buildLivingRoom(this);
+    buildRooftop(this);
     this._buildFarm();
     this._buildRiver();
     this._buildTrees();
@@ -100,14 +105,15 @@ export class World {
     this._paintSky('day');
     // 柔和光暈貼圖（太陽 / 月亮共用）
     const glowCanvas = document.createElement('canvas');
-    glowCanvas.width = glowCanvas.height = 128;
+    glowCanvas.width = glowCanvas.height = this.hd ? 256 : 128;
     const gctx = glowCanvas.getContext('2d');
-    const g = gctx.createRadialGradient(64, 64, 4, 64, 64, 64);
+    const gc = glowCanvas.width / 2;
+    const g = gctx.createRadialGradient(gc, gc, gc / 16, gc, gc, gc);
     g.addColorStop(0, 'rgba(255,255,255,1)');
     g.addColorStop(0.35, 'rgba(255,255,255,0.85)');
     g.addColorStop(1, 'rgba(255,255,255,0)');
     gctx.fillStyle = g;
-    gctx.fillRect(0, 0, 128, 128);
+    gctx.fillRect(0, 0, glowCanvas.width, glowCanvas.height);
     const glowTex = new THREE.CanvasTexture(glowCanvas);
     glowTex.colorSpace = THREE.SRGBColorSpace;
     // 太陽：西北地平線方向（鏡頭望過去嘅方向先見到）
@@ -156,14 +162,14 @@ export class World {
     }[phase];
     const canvas = document.createElement('canvas');
     canvas.width = 4;
-    canvas.height = 256;
+    canvas.height = this.hd ? 512 : 256;
     const ctx = canvas.getContext('2d');
-    const grad = ctx.createLinearGradient(0, 0, 0, 256);
+    const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
     grad.addColorStop(0, stops[0]);
     grad.addColorStop(0.55, stops[1]);
     grad.addColorStop(1, stops[2]);
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 4, 256);
+    ctx.fillRect(0, 0, 4, canvas.height);
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
     if (this.skyDome.material.map) this.skyDome.material.map.dispose();
@@ -179,13 +185,14 @@ export class World {
     this.sun = new THREE.DirectionalLight(0xffe3b3, 2.4);
     this.sun.position.set(14, 18, 8);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(1024, 1024);
+    this.sun.shadow.mapSize.set(this.hd ? 2048 : 1024, this.hd ? 2048 : 1024);
     this.sun.shadow.camera.left = -20;
     this.sun.shadow.camera.right = 20;
     this.sun.shadow.camera.top = 20;
     this.sun.shadow.camera.bottom = -20;
     this.sun.shadow.camera.far = 60;
-    this.sun.shadow.bias = -0.002;
+    this.sun.shadow.bias = -0.0005;
+    this.sun.shadow.normalBias = 0.03; // 減紙面影痤瘡，唔使推 bias 到漏光
     this.scene.add(this.sun);
 
     // 前方補光：主光約 1/3，唔好等向鏡頭嘅卡片變灰
@@ -193,12 +200,22 @@ export class World {
     this.scene.add(this.fill);
     this.ambient = new THREE.AmbientLight(0xffffff, 0.25);
     this.scene.add(this.ambient);
+    // 高清模式加一支低強度背光勾邊（無影，唔加反射／後處理），等紙邊同背景分得開
+    this.rim = new THREE.DirectionalLight(0xfff1d6, this.hd ? 0.35 : 0);
+    this.rim.position.set(-12, 9, -8);
+    this.scene.add(this.rim);
   }
 
   _buildIsland() {
     const island = new THREE.Group();
     // 草皮頂：稍大一圈，做出紙唇邊
-    const grassMat = paperMaterial(SEASONS[this.seasonKey].grass, { repeat: [6, 6] });
+    // 草地：程序草葉紋理（近中性底）x 季節色，換季只改 color
+    const grassTex = makeGrassTexture();
+    grassTex.repeat.set(7, 7);
+    const grassMat = new THREE.MeshStandardMaterial({
+      map: grassTex, bumpMap: grassTex, bumpScale: 0.12,
+      color: SEASONS[this.seasonKey].grass, roughness: 0.95, metalness: 0,
+    });
     this.grassMat = grassMat;
     const top = new THREE.Mesh(new THREE.BoxGeometry(WORLD_SIZE + 0.6, 0.5, WORLD_SIZE + 0.6), grassMat);
     top.position.y = -0.25;
@@ -206,6 +223,7 @@ export class World {
     island.add(top);
     // 泥土層：瓦楞紙板剖面
     const dirtTex = makeCardboardTexture('#c9a06a');
+    dirtTex.repeat.set(4, 1);
     const dirtMat = new THREE.MeshStandardMaterial({ map: dirtTex, bumpMap: dirtTex, bumpScale: 0.4, roughness: 0.95, metalness: 0 });
     const dirt = new THREE.Mesh(new THREE.BoxGeometry(WORLD_SIZE, 2.2, WORLD_SIZE), dirtMat);
     dirt.position.y = -1.6;
@@ -331,7 +349,7 @@ export class World {
     // 木橋：行得過去
     const bridge = new THREE.Group();
     for (let i = 0; i < 5; i++) {
-      const plank = edgedBox(1.1, 0.14, 4.8, i % 2 ? '#c9a06a' : '#b98d5e');
+      const plank = edgedWoodBox(1.1, 0.14, 4.8, i % 2 ? '#c9a06a' : '#b98d5e');
       plank.position.set(8.4 + i * 1.05, 0.28 + Math.sin((i / 4) * Math.PI) * 0.25, 0);
       bridge.add(plank);
     }
@@ -339,7 +357,7 @@ export class World {
     // 釣魚碼頭
     const dock = new THREE.Group();
     for (let i = 0; i < 3; i++) {
-      const plank = edgedBox(2.2, 0.14, 0.7, '#b98d5e');
+      const plank = edgedWoodBox(2.2, 0.14, 0.7, '#b98d5e');
       plank.position.set(9.2, 0.3, 5.5 + i * 0.75);
       dock.add(plank);
     }
@@ -451,7 +469,7 @@ export class World {
   _buildPen() {
     // 牧場：右下角圍欄 + 3 隻動物
     const pen = new THREE.Group();
-    const fenceMat = paperMaterial('#e8d9b0');
+    const fenceMat = woodMaterial('#e8d9b0');
     const fence = (x, z, w, d) => {
       const f = new THREE.Mesh(new THREE.BoxGeometry(w, 0.5, d), fenceMat);
       f.position.set(x, 0.25, z);
@@ -572,7 +590,7 @@ export class World {
     // 出貨箱（木箱 + 旗）
     const ship = new THREE.Group();
     ship.position.set(-4.2, 0, -8.6);
-    const box = edgedBox(1.7, 1.1, 1.7, '#c9a06a');
+    const box = edgedWoodBox(1.7, 1.1, 1.7, '#c9a06a');
     box.position.y = 0.55;
     ship.add(box);
     const pole = paperCylinder(0.05, 0.05, 1.1, '#8a6a44');
@@ -1134,6 +1152,7 @@ export class World {
       this.sun.intensity = 0.35;
       this.sun.color.set('#9fb4dd');
       this.fill.intensity = 0.35;
+      if (this.rim) this.rim.intensity = this.hd ? 0.08 : 0;
       this.windowMats.forEach((m) => { m.emissiveIntensity = 1.6; });
       if (this.lampMats) this.lampMats.forEach((m) => { m.emissiveIntensity = 2.2; });
       this.fireflies.visible = true;
@@ -1146,6 +1165,7 @@ export class World {
       this.sun.intensity = 1.5;
       this.sun.color.set('#ff9a5a');
       this.fill.intensity = 0.6;
+      if (this.rim) this.rim.intensity = this.hd ? 0.22 : 0;
       this.windowMats.forEach((m) => { m.emissiveIntensity = 0.7; });
       if (this.lampMats) this.lampMats.forEach((m) => { m.emissiveIntensity = 1.2; });
       this.fireflies.visible = false;
@@ -1161,6 +1181,7 @@ export class World {
       this.sun.intensity = 2.4;
       this.sun.color.set('#ffe3b3');
       this.fill.intensity = 0.9;
+      if (this.rim) this.rim.intensity = this.hd ? 0.35 : 0;
       this.windowMats.forEach((m) => { m.emissiveIntensity = 0; });
       if (this.lampMats) this.lampMats.forEach((m) => { m.emissiveIntensity = 0; });
       this.fireflies.visible = false;
@@ -1338,6 +1359,12 @@ export class World {
       u.wl.rotation.z = flap;
       u.wr.rotation.z = -flap;
     });
+    // 天台風箏輕輕搖（rooftop.js 暴露嘅 kiteGroup，幅度細，唔遮畫面）
+    if (this.kiteGroup) {
+      this.kiteGroup.rotation.z = 0.18 + Math.sin(t * 0.8) * 0.05;
+      this.kiteGroup.rotation.x = -0.35 + Math.sin(t * 0.63) * 0.04;
+      this.kiteGroup.position.y = 4.55 + Math.sin(t * 0.9) * 0.08;
+    }
     // 風車葉片轉
     if (this.windmillBlades) this.windmillBlades.rotation.z += dt * 0.9;
     // 稻草人微微搖

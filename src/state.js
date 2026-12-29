@@ -43,6 +43,7 @@ export function defaultState() {
     npcQuestDay: {}, // { npcId: 'YYYY-MM-DD' } 每日可幫一次
     seasonsSeen: [],
     musicOn: true,
+    ambienceOn: true, // 環境音（風／雀／蟲／雨，WebAudio 程序生成）
   };
 }
 
@@ -73,6 +74,7 @@ class GameState {
       if (typeof this.state.questIdx !== 'number') this.state.questIdx = 0;
       if (typeof this.state.questProgress !== 'number') this.state.questProgress = 0;
       if (typeof this.state.musicOn !== 'boolean') this.state.musicOn = true;
+      if (typeof this.state.ambienceOn !== 'boolean') this.state.ambienceOn = true;
     } catch {
       this.state = defaultState();
     }

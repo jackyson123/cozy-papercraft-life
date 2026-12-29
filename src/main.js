@@ -5,6 +5,8 @@ import { World } from './scene.js';
 import { Game } from './game.js';
 import { gameState } from './state.js';
 import { bus } from './eventbus.js';
+import { Ambience } from './ambience.js';
+import { getQuality, setQuality } from './quality.js';
 import { CROPS, FISH, ANIMALS, RECIPES, UPGRADES, SEASONS, ITEM_NAMES, ITEM_EMOJI, NPCS, DAILY_TASKS, QUESTS, ACHIEVEMENTS, rankForXp } from './constants.js';
 
 // ---------- 小音效（WebAudio 程序化，唔使音檔）----------
@@ -112,6 +114,24 @@ function startMusic() {
 function stopMusic() {
   if (musicTimer) { clearInterval(musicTimer); musicTimer = null; }
 }
+
+// ---------- 環境音（風／雀鳴／蟲鳴／雨聲，撳掣先播）----------
+const ambience = new Ambience();
+function syncAmbience() {
+  const s = gameState.get();
+  if (!s.muted && s.ambienceOn) {
+    ambience.start();
+    const hour = s.timeOfDay;
+    ambience.setMode({
+      night: hour < 6 || hour >= 19,
+      raining: s.weather.condition === 'rain' || s.weather.condition === 'snow',
+    });
+  } else {
+    ambience.stop();
+  }
+}
+// 時間／天氣變咗就跟住切換雀鳴↔蟲鳴、雨聲開關（只喺播緊先有作用）
+setInterval(() => { if (ambience.running) syncAmbience(); }, 4000);
 
 // ---------- DOM ----------
 const $ = (id) => document.getElementById(id);
@@ -624,14 +644,21 @@ function renderPanel() {
       <button class="panel-btn" id="sound-toggle">${s.muted ? '🔇 已靜音' : '🔊 音效開緊'}</button>
       <p class="mb-2 mt-4 font-bold">🎵 背景音樂</p>
       <button class="panel-btn" id="music-toggle">${s.musicOn ? '🎵 音樂開緊（輕快五聲音階）' : '🔇 音樂關咗'}</button>
+      <p class="mb-2 mt-4 font-bold">🍃 環境音</p>
+      <button class="panel-btn" id="ambience-toggle">${s.ambienceOn ? '🍃 環境音開緊（風聲／雀鳴／夜晚蟲鳴／雨聲）' : '🔇 環境音關咗'}</button>
+      <p class="mb-2 mt-4 font-bold">✨ 畫質</p>
+      <button class="panel-btn" id="quality-toggle">${getQuality() === 'hd' ? '✨ 高清（512 紋理＋細緻影）— 撳切換標準' : '🖼️ 標準（256 紋理，舊機順啲）— 撳切換高清'}</button>
+      <p class="mt-1 text-xs text-[#8a7a5a]">切換畫質會重新載入頁面，進度會保留。</p>
       <p class="mb-2 mt-4 font-bold">🗑️ 存檔</p>
       <button class="panel-btn" id="reset-save" style="color:#c65a4a">重新開始（會清晒所有進度）</button>
-      <p class="mt-4 text-xs leading-relaxed text-[#8a7a5a]">悠閒人生 v1.1 · 免費遊玩 · 進度存喺呢部裝置（localStorage）· 天氣用 Open-Meteo 免費 API，漂流瓶用 Vercel KV（冇設定都會用本地模式，唔會報錯）。</p>`;
+      <p class="mt-4 text-xs leading-relaxed text-[#8a7a5a]">悠閒人生 v1.2 · 免費遊玩 · 進度存喺呢部裝置（localStorage）· 天氣用 Open-Meteo 免費 API，漂流瓶用 Vercel KV（冇設定都會用本地模式，唔會報錯）。</p>`;
     body.querySelectorAll('[data-season]').forEach((b) => b.addEventListener('click', () => { game.setSeason(b.dataset.season); renderPanel(); updateHUD(); }));
     $('season-auto').addEventListener('click', () => { game.autoSeason(); renderPanel(); updateHUD(); toast('已經跟返現實日期換季 🌍'); });
     $('weather-toggle').addEventListener('click', () => { game.setWeatherSync(!s.weatherSync); renderPanel(); updateHUD(); });
-    $('sound-toggle').addEventListener('click', () => { s.muted = !s.muted; gameState.touch(); if (s.muted) stopMusic(); else if (s.musicOn) startMusic(); renderPanel(); updateHUD(); });
+    $('sound-toggle').addEventListener('click', () => { s.muted = !s.muted; gameState.touch(); if (s.muted) stopMusic(); else if (s.musicOn) startMusic(); syncAmbience(); renderPanel(); updateHUD(); });
     $('music-toggle').addEventListener('click', () => { s.musicOn = !s.musicOn; gameState.touch(); if (s.musicOn && !s.muted) startMusic(); else stopMusic(); renderPanel(); updateHUD(); });
+    $('ambience-toggle').addEventListener('click', () => { s.ambienceOn = !s.ambienceOn; gameState.touch(); ensureAudio(); syncAmbience(); renderPanel(); });
+    $('quality-toggle').addEventListener('click', () => { setQuality(getQuality() === 'hd' ? 'standard' : 'hd'); location.reload(); });
     let armed = false;
     $('reset-save').addEventListener('click', (e) => {
       if (!armed) { armed = true; e.target.textContent = '再撳一次確認清晒佢'; return; }
@@ -650,6 +677,7 @@ $('btn-sound').addEventListener('click', () => {
   gameState.touch();
   if (s.muted) stopMusic();
   else if (s.musicOn) startMusic();
+  syncAmbience();
   updateHUD();
 });
 $('quest-chip').addEventListener('click', () => openPanel('quests'));
@@ -698,6 +726,7 @@ async function openBottleRead() {
 $('btn-start').addEventListener('click', () => {
   ensureAudio();
   if (gameState.get().musicOn && !gameState.get().muted) startMusic();
+  syncAmbience();
   gsap.to('#splash', {
     autoAlpha: 0, duration: 0.5, ease: 'power2.inOut',
     onComplete: () => $('splash').remove(),
