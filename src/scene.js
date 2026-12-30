@@ -8,6 +8,7 @@ import { Effects } from './particles.js';
 import { buildDoorstep } from './doorstep.js';
 import { buildLivingRoom } from './livingroom.js';
 import { buildRooftop } from './rooftop.js';
+import { buildParkChess } from './parkchess.js';
 import { buildDetail, updateDetail } from './detail.js';
 
 // 紙藝規格（papercraft skill）：
@@ -79,6 +80,7 @@ export class World {
     buildDoorstep(this);
     buildLivingRoom(this);
     buildRooftop(this);
+    buildParkChess(this);
     this._buildFarm();
     this._buildRiver();
     this._buildTrees();
